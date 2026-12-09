@@ -1,0 +1,33 @@
+services:
+  mongo:
+    volumes:
+      - ../mobile-benchmark/seed.js:/docker-entrypoint-initdb.d/zz-benchmark.js:ro
+
+  benchmark-site:
+    build:
+      context: ../mobile-benchmark
+      dockerfile: Dockerfile
+      target: site
+      additional_contexts:
+        frontend: ${E2E_FRONTEND_CONTEXT}
+    image: ${E2E_RUN_ID}-benchmark-site
+    environment:
+      NODE_EXTRA_CA_CERTS: /certs/ca.pem
+    volumes:
+      - certificates:/certs:ro
+    depends_on:
+      app:
+        condition: service_started
+
+  benchmark-runner:
+    build:
+      context: ../mobile-benchmark
+      dockerfile: Dockerfile
+      target: runner
+      additional_contexts:
+        suite: .
+    image: ${E2E_RUN_ID}-benchmark-runner
+    init: true
+    shm_size: "512m"
+    volumes:
+      - ${E2E_ARTIFACTS}:/artifacts

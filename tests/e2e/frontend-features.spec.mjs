@@ -1,0 +1,198 @@
+import { expect, test } from '@playwright/test';
+import { app, firstSteamId, restrictNetwork, signIn } from './support.mjs';
+
+test.use({ timezoneId: 'UTC' });
+test.beforeEach(async ({ context }) => restrictNetwork(context));
+
+test('mobile navigation opens the filter sheet, restores filters, and toggles theme', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  const openNav = page.getByRole('button', { name: 'Open navigation' });
+  await openNav.click();
+  await page.getByRole('button', { name: 'Use light theme' }).click();
+  await expect(page.locator('html')).toHaveClass(/light/);
+  await page.getByRole('button', { name: 'Use dark theme' }).click();
+  await expect(page.locator('html')).not.toHaveClass(/light/);
+  await page.getByRole('link', { name: 'Games', exact: true }).click();
+  await expect(openNav).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('heading', { name: 'Game Library' }).filter({ visible: true })).toBeVisible();
+  await expect(page.locator('main a[href="/games/200"]')).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 1200));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(500);
+  await page.getByRole('button', { name: 'Back to top' }).click();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+
+  await page.getByRole('button', { name: 'Filters and sort' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Filters & Sort' });
+  await sheet.getByRole('button', { name: 'All Tags' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Action' }).click();
+  await page.keyboard.press('Escape');
+  await sheet.getByRole('button', { name: 'On Sale' }).click();
+  await sheet.getByRole('button', { name: '2+ Owners' }).click();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  const fixture = page.locator('main a[href="/games/200"]');
+  await expect(fixture).toBeVisible();
+  await expect(page.locator('main a[href^="/games/"]')).toHaveCount(1);
+  await page.reload();
+  await expect(fixture).toBeVisible();
+  await expect(page.locator('main a[href^="/games/"]')).toHaveCount(1);
+});
+
+test('game details show requirements, storefront links and expandable playtime, and owner links filter the library', async ({ page }) => {
+  await page.goto('/games/200');
+  await expect(page.getByRole('heading', { name: 'Fixture Alpha' })).toBeVisible();
+  await expect(page.getByText('Fixture campaign overview')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'System Requirements' })).toBeVisible();
+  await expect(page.getByText('8 GB RAM')).toBeVisible();
+  await expect(page.getByText('64-bit Linux')).toBeVisible();
+  for (const [name, href] of [
+    ['Steam', 'https://store.steampowered.com/app/200'],
+    ['SteamDB', 'https://steamdb.info/app/200'],
+    ['ProtonDB', 'https://www.protondb.com/app/200'],
+  ]) {
+    await expect(page.getByRole('link', { name, exact: true })).toHaveAttribute('href', href);
+  }
+  await page.getByRole('button', { name: /^First fixture player/ }).click();
+  await expect(page.getByRole('heading', { name: 'Platform Breakdown:' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Start metadata/ })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Actions for First fixture player' }).click();
+  const filterRequest = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/catalog' && url.searchParams.get('owners') === firstSteamId;
+  });
+  await page.getByRole('menuitem', { name: 'Open Games Search' }).click();
+  await filterRequest;
+  await expect(page).toHaveURL(`${app}/games?owner=${firstSteamId}`);
+  await expect(page.locator('main a[href="/games/200"]')).toBeVisible();
+  await expect(page.locator('main a[href="/games/203"]')).toHaveCount(0);
+  await page.getByRole('button', { name: '1 selected', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'First fixture player', checked: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(`${app}/games`);
+  await expect(page.locator('main a[href="/games/201"]')).toBeVisible();
+
+  await page.goto('/games/999');
+  await expect(page.getByRole('heading', { name: 'Data Not Found' })).toBeVisible();
+  await page.getByRole('link', { name: 'Abort & Return' }).click();
+  await expect(page).toHaveURL(`${app}/games`);
+});
+
+test('home changes from sign-in prompt to daily quote and keeps configured community links after sign-out', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Sign in to see the quote' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Calendar/ })).toHaveAttribute('href', 'https://fixtures/calendar');
+  await signIn(page, 'member');
+  await expect(page.getByText(/Seed quote \d{2}/)).toBeVisible();
+  await page.goto('/profile');
+  await expect(page.getByText('member@example.test')).toBeVisible();
+  const signedOut = page.waitForResponse(response =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/session/logout');
+  await page.getByRole('button', { name: 'Disconnect' }).click();
+  expect((await signedOut).status()).toBe(200);
+  await expect(page).toHaveURL(`${app}/`);
+  await expect(page.getByRole('button', { name: 'Sign in to see the quote' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Calendar/ })).toBeVisible();
+});
+
+test('quote date, person, and channel filters combine with paging and table sorting', async ({ page }) => {
+  await signIn(page, 'member');
+  await page.goto('/quotes');
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page).toHaveURL(`${app}/quotes?page=2`);
+  await expect(page.getByText('Page 2 of 2')).toBeVisible();
+  await page.getByRole('button', { name: 'All Quotees' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Alice' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(`${app}/quotes`);
+  await page.getByRole('button', { name: 'All Channels' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'lounge' }).click();
+  await page.keyboard.press('Escape');
+  await page.getByLabel('From date').fill('2024-04-03');
+
+  const dates = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/Quotes/page'
+      && url.searchParams.get('persons') === 'Alice'
+      && url.searchParams.get('channels') === 'lounge'
+      && url.searchParams.get('from') === '2024-04-03T00:00:00.000Z'
+      && url.searchParams.get('before') === '2024-04-04T00:00:00.000Z';
+  });
+  await page.getByLabel('Through date').fill('2024-04-03');
+  await dates;
+  const sidebar = page.getByRole('complementary').filter({ has: page.getByRole('heading', { name: 'Quote Library' }) });
+  await expect(sidebar.getByText('26 Quotes', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Table' }).click();
+  await expect(page).toHaveURL(`${app}/quotes?view=table`);
+  await expect(page.getByRole('row').filter({ hasText: 'Seed quote 00' })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'Seed quote 01' })).toHaveCount(0);
+  const sort = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/Quotes/page' && url.searchParams.get('sort') === 'submitter';
+  });
+  // The toolbar has both a grouping and a sorting control named Submitter.
+  await page.getByRole('button', { name: 'Submitter', exact: true }).last().click();
+  await sort;
+  await page.getByRole('button', { name: 'Clear All Filters' }).click();
+  await expect(sidebar.getByText(/^5[23] Quotes$/)).toBeVisible();
+});
+
+test('admin mapping, library selection and input validation work through the job queue', async ({ page }) => {
+  await signIn(page, 'admin');
+  await page.goto('/admin');
+  await expect(page.getByRole('row').filter({ hasText: 'FirstPlayer' })).toBeVisible();
+  await page.getByPlaceholder('Steam ID *').fill('76561198000000083');
+  await page.getByPlaceholder('Username *').fill('BrowserMapper');
+  await page.getByPlaceholder('Nickname (optional)').fill('Browser Mapped User');
+  await page.getByRole('button', { name: 'Execute Override' }).click();
+  await expect(page.getByText('Browser Mapped User')).toBeVisible();
+  await expect(page.getByPlaceholder('Steam ID *')).toHaveValue('');
+  await page.getByRole('button', { name: 'Select All' }).click();
+  await page.getByRole('button', { name: /Populate \d+ Agents into sync/ }).click();
+  const steam = page.getByPlaceholder('Steam IDs (comma separated)');
+  await expect(steam).toHaveValue(new RegExp(firstSteamId));
+  await page.getByRole('button', { name: 'Clear All' }).click();
+  await expect(page.getByRole('button', { name: /Populate \d+ Agents into sync/ })).toHaveCount(0);
+
+  await steam.fill(firstSteamId);
+  const apps = page.getByPlaceholder('App IDs to update (optional, comma separated)');
+  await apps.fill('200oops');
+  await page.getByRole('button', { name: 'Start Sync' }).click();
+  await expect(page.getByText(/App IDs must be positive whole numbers/)).toBeVisible();
+  await apps.fill('200');
+  const queued = page.waitForResponse(response =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/update-jobs');
+  await page.getByRole('button', { name: 'Start Sync' }).click();
+  const receipt = await queued;
+  expect(receipt.status()).toBe(202);
+  expect(receipt.request().postDataJSON()).toMatchObject({
+    kind: 'libraries', steamIds: [firstSteamId], appIds: [200],
+  });
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.reload();
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible();
+});
+
+test('admin sees expired jobs, submits a scoped refresh, and sees a bulk refresh rejection', async ({ page }) => {
+  await signIn(page, 'admin');
+  await page.evaluate(() => localStorage.setItem('nerdhub-update-Manifests', JSON.stringify('expired-operation')));
+  await page.goto('/admin');
+  await expect(page.getByText('This update record has expired.')).toBeVisible();
+  const manifests = page.getByRole('button', { name: 'Start Manifests' });
+  await expect(manifests).toBeEnabled();
+  await page.route('**/api/update-jobs', async route => {
+    expect(route.request().postDataJSON()).toMatchObject({ kind: 'metadata', appIds: [] });
+    await route.fulfill({ status: 503, json: { message: 'Fixture queue unavailable' } });
+  });
+  await manifests.click();
+  await expect(page.getByText('Fixture queue unavailable')).toBeVisible();
+  await page.unroute('**/api/update-jobs');
+  await page.goto('/games/200');
+  const scoped = page.waitForResponse(response =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/update-jobs');
+  await page.getByRole('button', { name: 'Start metadata for App 200' }).click();
+  const receipt = await scoped;
+  expect(receipt.status()).toBe(202);
+  expect(receipt.request().postDataJSON()).toMatchObject({ kind: 'metadata', appIds: [200] });
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 30_000 });
+});

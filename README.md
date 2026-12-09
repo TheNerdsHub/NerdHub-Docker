@@ -1,101 +1,53 @@
-# NerdHub-Docker
+# NerdHub deployment
 
-This repository contains the Docker and Docker Compose configurations for deploying the entire NerdHub application stack.
+Compose runs the unified ASP.NET Core and SvelteKit app, the Discord gateway bot, and MongoDB. Only the app publishes a host port. The browser uses same-origin `/api` requests, and the bot uses `http://app:8080` on the Compose network.
 
-## Overview
+## Local build
 
-The `docker-compose.yml` file orchestrates the deployment of the following services:
-
-- **`backend`**: The .NET 8 backend API.
-- **`frontend`**: The React-based frontend application.
-- **`discordbot`**: The Discord.js bot.
-- **`imgproxy`**: An on-the-fly image processing server that converts Steam JPEGs to AVIF.
-- **`mongo`**: A MongoDB instance for data storage.
-
-All services communicate over an internal Docker network (`172.20.0.0/16`) using static IPs.
-
-## Services
-
-| Service | Container Port | Default Host Port | IP |
-|---|---|---|---|---|
-| Backend | 80 | `9003` | `172.20.0.2` |
-| Frontend | 80 | `9004` | `172.20.0.3` |
-| Discord Bot | — | — | `172.20.0.4` |
-| MongoDB | 27017 | `9002` | `172.20.0.5` |
-| imgproxy | 8080 | `8080`¹ | `172.20.0.6` |
-
-> ¹ imgproxy port is optional — not needed for normal operation as nginx proxies requests internally.
-
-## Environment Variables
-
-Variables use a prefix convention so you know which service owns each one:
-
-- `BACKEND_*` — consumed by the backend API
-- `FRONTEND_*` / `API_URL_EXTERNAL` — consumed by the frontend
-- `DISCORD_*` / `API_URL_INTERNAL` — consumed by the Discord bot
-- `MONGO_*` — consumed by MongoDB
-
-### All Variables
-
-| Variable | Service | Purpose | Internal / External | `stack.env` Default |
-|---|---|---|---|---|
-| `BACKEND_PORT` | Docker | Host port mapped to backend container port 80 | Host | `9003` |
-| `BACKEND_MONGO_URI` | Backend | MongoDB connection string for the .NET API | Internal | `mongodb://BACKEND_MONGO_URI_HERE` |
-| `BACKEND_STEAM_API_KEY` | Backend | Steam API key for fetching game data | Secret | `API_KEY_HERE` |
-| `BACKEND_CORS_ORIGINS` | Backend | Comma-separated list of allowed CORS origins | External | `http://localhost:3000,http://localhost:5173,https://your-production-frontend.com` |
-| `FRONTEND_PORT` | Docker | Host port mapped to frontend container port 80 | Host | `9004` |
-| `API_URL_EXTERNAL` | Frontend | Backend URL the browser uses (public/proxy address) | External | `http://172.20.0.2:80` |
-| `IMGPROXY_URL` | Frontend | Path prefix proxied to imgproxy via nginx (default: `/images`) | Internal | `/images` |
-| `DISCORD_BOT_TOKEN` | Discord Bot | Discord bot authentication token | Secret | `YOUR_TOKEN_HERE` |
-| `API_URL_INTERNAL` | Discord Bot | Backend URL the bot uses (Docker-internal hostname) | Internal | `http://172.20.0.2:80` |
-| `MONGODB_PORT` | Docker | Host port mapped to MongoDB container port 27017 | Host | `9002` |
-| `IMGPROXY_PORT` | Docker | Optional host port to expose imgproxy directly (not needed for normal operation) | Host | `9005` |
-| `MONGO_INITDB_ROOT_USERNAME` | MongoDB | MongoDB root username | Internal | `root` |
-| `MONGO_INITDB_ROOT_PASSWORD` | MongoDB | MongoDB root password | Internal | `root` |
-
-### External vs Internal
-
-- **External** — Must be reachable from outside Docker (your browser, public internet). Set these to your server's public IP, domain, or reverse proxy URL.
-- **Internal** — Only needs to resolve inside the Docker network. Use Docker service names (`backend`, `mongo`) or static IPs.
-- **Host** — Controls which ports on the Docker host the containers bind to.
-- **Secret** — Sensitive values that should be kept secure.
-
-## Getting Started
-
-### Prerequisites
-
-- [Docker](https://www.docker.com/get-started)
-- [Docker Compose](https://docs.docker.com/compose/install/)
-
-### Configuration
-
-1. Copy `stack.env` to `.env` (or use it directly with `--env-file`).
-2. Update the values for your environment. At minimum you need:
-   - `BACKEND_MONGO_URI` — point to your MongoDB instance
-   - `BACKEND_STEAM_API_KEY` — your Steam API key
-   - `DISCORD_BOT_TOKEN` — your Discord bot token
-   - `API_URL_EXTERNAL` — your server's public URL or IP where the frontend can reach the backend
-
-### Running the Stack
+Keep the four NerdHub checkouts side by side, with their usual repository names. With Docker Compose and Buildx installed, copy the values in `stack.env` into an untracked environment file, replace the sample values, then run:
 
 ```sh
-docker compose --env-file stack.env up -d
+docker compose --env-file /path/to/nerdhub.env -f docker-compose.yml -f compose.local.yml up -d --build
 ```
 
-To stop the services:
+The app defaults to `http://127.0.0.1:9004`. The app container uses secure login cookies in production, so configure HTTPS for browser sign-in. For frontend development, Vite proxies `/api` to the backend on port 5172.
 
-```sh
-docker compose down
-```
+## Existing deployment
 
-### Portainer CE Deployment
+1. Retain the current Compose project name so `mongo-data` resolves to the existing volume. Back up and verify the Mongo data, set `MONGO_IMAGE` to the current database version, and confirm the game document IDs satisfy the backend’s [Mongo migration requirements](https://github.com/TheNerdsHub/NerdHub-Backend#game-identity).
+2. Configure `BACKEND_MONGO_URI` with the existing database credentials and the hostname `mongo:27017`. Keep the password and Discord bot token in deployment secrets. Set `NERDHUB_API_TOKEN` to a new random secret used only between the app and bot.
+3. Set `APP_IMAGE` and `DISCORD_IMAGE` to the matching release tags. The unified app workflow builds from explicit backend and frontend refs in this repository's Actions tab. The Discord release must include support for `NERDHUB_API_TOKEN`.
+4. Point the HTTPS ingress at the app port. To enable Authentik, set `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `OIDC_ADMIN_SUBJECT` to the admin account's OIDC subject value. Register `https://your-nerdhub-host/signin-oidc` as the redirect URI. If the ingress terminates TLS, set `APP_TRUSTED_PROXY` to its source IP as seen by Kestrel and forward the public Host and HTTPS scheme.
+5. Validate and start Compose with `docker compose --env-file /path/to/nerdhub.env config --quiet` and `docker compose --env-file /path/to/nerdhub.env up -d --remove-orphans`. Verify library browsing, OIDC login, admin updates, quote capture, and bot commands. Avoid `down -v` when retaining the database and session keys.
 
-This stack is designed for git-based deployment in Portainer CE v2.39.0+.
+The public game library works without OIDC. Quote history requires sign-in, and browser writes require the configured admin account. The app persists its login encryption keys in `app-keys` and update jobs in MongoDB. The web UI uses Steam image URLs directly.
 
-1. Create a new stack from your git repository.
-2. Set **Compose path** to `docker-compose.yml`.
-3. Add all required variables as **inline environment variables** in Portainer's UI (do not use `env_file:` — see below).
+Set any of the optional `COMMUNITY_*_URL` variables in `stack.env` to show those home-page links.
 
-> **Note:** `env_file:` is avoided in this compose file because Portainer CE v2.39.0 cannot register files from git repos as config resources. All variables are injected via `${VAR}` substitution from Portainer's inline environment variables UI.
+## Steam Store prices
 
-See the [stack.env](./stack.env) file for the full list and default values.
+The app uses one Steam Store region for both metadata and bulk price requests. Set
+`STEAM_STORE_COUNTRY` and `STEAM_STORE_CURRENCY` together. The defaults are `us` and
+`USD`. Prices are the Store's regional prices. The app makes no exchange-rate requests.
+After deployment, run a price refresh from the Admin page to replace older mixed-currency
+records. Until then, older prices are marked unverified and excluded from price ranking.
+
+## End-to-end tests
+
+Run `./tests/e2e/run.sh` from this repository to exercise every API operation, Chromium user
+flows, and compiled Discord handlers against a disposable stack. See the
+[test suite guide](tests/e2e/README.md) for prerequisites, filtered runs, and reports.
+
+## Mobile catalog benchmark
+
+Run `./tests/mobile-benchmark/run.sh` to measure the unified app with the mobile catalog
+benchmark. The [benchmark guide](tests/mobile-benchmark/README.md) describes the controls,
+measurements, and output.
+
+## Publishing and rollout
+
+The **Publish unified app** workflow builds SvelteKit into the ASP.NET image and publishes
+it under an immutable tag and `latest` after verification. Pin the current production image
+by tag or digest before staging a new release. Use the new immutable tag for staging and
+verify sign-in and sign-out with the configured provider before switching production.
+Keep the previous image reference available for rollback.

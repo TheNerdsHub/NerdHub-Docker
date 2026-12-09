@@ -1,0 +1,213 @@
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:https';
+
+const issuer = 'https://fixtures';
+const clientId = 'nerdhub-e2e';
+const clientSecret = 'fixture-client-secret';
+const callback = 'https://app:8443/signin-oidc';
+const signingKeyId = 'fixture-key';
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const key = { ...publicKey.export({ format: 'jwk' }), kid: signingKeyId, use: 'sig', alg: 'RS256' };
+const pending = new Map();
+const codes = new Map();
+const observations = [];
+
+function json(response, body, status = 200) {
+  response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  response.end(JSON.stringify(body));
+}
+
+function html(response, body) {
+  response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  response.end(`<!doctype html><html lang="en"><title>NerdHub test identity provider</title>${body}</html>`);
+}
+
+function attribute(value) {
+  return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+async function form(request) {
+  let body = '';
+  for await (const chunk of request) {
+    body += chunk;
+    if (body.length > 8192) throw new Error('Fixture form exceeded its size limit');
+  }
+  return new URLSearchParams(body);
+}
+
+function jwt(claims) {
+  const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const data = `${encode({ alg: 'RS256', typ: 'JWT', kid: signingKeyId })}.${encode(claims)}`;
+  return `${data}.${sign('RSA-SHA256', Buffer.from(data), privateKey).toString('base64url')}`;
+}
+
+async function oidc(request, response, url) {
+  if (url.pathname === '/.well-known/openid-configuration') {
+    return json(response, {
+      issuer,
+      authorization_endpoint: `${issuer}/authorize`,
+      token_endpoint: `${issuer}/token`,
+      jwks_uri: `${issuer}/jwks.json`,
+      response_types_supported: ['code'],
+      response_modes_supported: ['query', 'form_post'],
+      grant_types_supported: ['authorization_code'],
+      subject_types_supported: ['public'],
+      id_token_signing_alg_values_supported: ['RS256'],
+      code_challenge_methods_supported: ['S256'],
+      token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic'],
+      scopes_supported: ['openid', 'profile', 'email'],
+    });
+  }
+  if (url.pathname === '/jwks.json') return json(response, { keys: [key] });
+
+  if (url.pathname === '/authorize' && request.method === 'GET') {
+    const query = url.searchParams;
+    if (query.get('client_id') !== clientId || query.get('redirect_uri') !== callback ||
+        query.get('response_type') !== 'code' || query.get('code_challenge_method') !== 'S256' ||
+        !query.get('code_challenge') || !query.get('state') || !query.get('nonce')) {
+      return json(response, { error: 'invalid_request' }, 400);
+    }
+    const id = randomUUID();
+    pending.set(id, query);
+    return html(response, `<main><h1>Fixture sign-in</h1><form method="post" action="/authorize">
+      <input type="hidden" name="id" value="${id}">
+      <button name="account" value="member">Sign in as member</button>
+      <button name="account" value="admin">Sign in as admin</button>
+      </form></main>`);
+  }
+
+  if (url.pathname === '/authorize' && request.method === 'POST') {
+    const input = await form(request);
+    const query = pending.get(input.get('id'));
+    pending.delete(input.get('id'));
+    const account = input.get('account');
+    if (!query || !['member', 'admin'].includes(account)) return json(response, { error: 'invalid_request' }, 400);
+    const code = randomUUID();
+    codes.set(code, { account, query });
+    const state = query.get('state');
+    if (query.get('response_mode') === 'form_post') {
+      return html(response, `<form id="authorization" method="post" action="${callback}">
+        <input type="hidden" name="code" value="${code}">
+        <input type="hidden" name="state" value="${attribute(state)}">
+        <button type="submit">Return to NerdHub</button>
+        </form><script>document.getElementById('authorization').submit()</script>`);
+    }
+    const destination = new URL(callback);
+    destination.searchParams.set('code', code);
+    destination.searchParams.set('state', state);
+    response.writeHead(302, { Location: destination.toString() });
+    return response.end();
+  }
+
+  if (url.pathname === '/token' && request.method === 'POST') {
+    const input = await form(request);
+    const code = input.get('code');
+    const entry = codes.get(code);
+    codes.delete(code);
+    const basic = 'Basic ' + Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+    const clientAuthenticated = request.headers.authorization === basic ||
+      (input.get('client_id') === clientId && input.get('client_secret') === clientSecret);
+    const challenge = createHash('sha256').update(input.get('code_verifier') ?? '').digest('base64url');
+    if (!clientAuthenticated || input.get('grant_type') !== 'authorization_code' || !entry ||
+        input.get('redirect_uri') !== callback || challenge !== entry.query.get('code_challenge')) {
+      return json(response, { error: 'invalid_grant' }, 400);
+    }
+    const now = Math.floor(Date.now() / 1000);
+    return json(response, {
+      token_type: 'Bearer',
+      expires_in: 300,
+      access_token: randomUUID(),
+      id_token: jwt({
+        iss: issuer, aud: clientId, sub: `fixture-${entry.account}`, iat: now, exp: now + 300,
+        nonce: entry.query.get('nonce'), preferred_username: `fixture-${entry.account}`,
+        given_name: 'Test', family_name: entry.account, email: `${entry.account}@example.test`,
+      }),
+    });
+  }
+
+  return json(response, { error: 'fixture_not_found' }, 404);
+}
+
+function steamLibrary(response, url) {
+  if (url.pathname.toLowerCase() !== '/iplayerservice/getownedgames/v1/' ||
+      url.searchParams.get('key') !== 'fixture-steam-key') {
+    return json(response, { error: 'unexpected_library_request' }, 400);
+  }
+  const raw = url.searchParams.get('input_json') ?? '';
+  // Preserve the decimal Steam ID exactly. It exceeds JavaScript's safe integer range.
+  const steamId = /"steamid"\s*:\s*(\d+)/.exec(raw)?.[1];
+  const input = JSON.parse(raw);
+  if (!steamId || input.include_played_free_games !== true) return json(response, { error: 'invalid_input' }, 400);
+  const all = {
+    '76561198000000001': [200, 206],
+    '76561198000000002': [200, 201],
+    '76561198000000004': [],
+  }[steamId];
+  const ids = input.appids_filter ?? [];
+  observations.push({ kind: 'library', steamId, ids });
+  if (!all) return json(response, { response: {} });
+  const games = all.filter(id => !ids.length || ids.includes(id)).map(appid => ({ appid, playtime_forever: 125 }));
+  return json(response, { response: { game_count: games.length, games } });
+}
+
+const gameNames = {
+  200: 'Fixture Alpha', 201: 'Fixture Alpine', 202: 'Fixture Free',
+  203: 'Fixture Unpriced', 205: 'Fixture Blocklisted', 206: 'Fixture Imported',
+};
+
+function steamStore(response, url) {
+  if (url.pathname !== '/api/appdetails' || url.searchParams.get('cc') !== 'us')
+    return json(response, { error: 'expected_explicit_US_store' }, 400);
+  const ids = (url.searchParams.get('appids') ?? '').split(',').map(Number);
+  const filter = url.searchParams.get('filters');
+  observations.push({ kind: filter ? 'price' : 'metadata', ids, country: url.searchParams.get('cc') });
+  if ((!filter && ids.length !== 1) || (filter && filter !== 'price_overview'))
+    return json(response, { error: 'unexpected_store_query' }, 400);
+  return json(response, Object.fromEntries(ids.map(id => {
+    if (id === 204 && filter) return [id, { success: true, data: { price_overview: {
+      currency: 'JPY', initial: 1800, final: 1480, discount_percent: 17, final_formatted: '¥1,480',
+    } } }];
+    if (!gameNames[id]) return [id, { success: false }];
+    const priced = id !== 202 && id !== 203;
+    const price = {
+      currency: 'USD', initial: 2500, final: id === 200 ? 1500 : 1700, discount_percent: id === 200 ? 40 : 32,
+      initial_formatted: '$25.00', final_formatted: id === 200 ? '$15.00' : '$17.00',
+    };
+    if (filter) return [id, { success: true, data: priced ? { price_overview: price } : [] }];
+    const data = {
+      steam_appid: id, name: gameNames[id], header_image: 'https://app:8443/TheNerdsLogo.png',
+      short_description: 'Metadata from the Steam fixture.',
+      is_free: id === 202, platforms: { windows: true, linux: id === 200 },
+      genres: [{ id: '1', description: id === 201 ? 'Adventure' : 'Action' }],
+      categories: [{ id: 1, description: 'Multi-player' }],
+      metacritic: { score: id === 200 ? 94 : 65 },
+    };
+    if (priced) data.price_overview = price;
+    if (id === 200) {
+      data.detailed_description = '<p>Fixture campaign overview</p>';
+      data.pc_requirements = { minimum: '<b>8 GB RAM</b>' };
+      data.linux_requirements = { minimum: '64-bit Linux' };
+    }
+    return [id, { success: true, data }];
+  })));
+}
+
+const server = createServer({
+  key: readFileSync('/certs/server.key'),
+  cert: readFileSync('/certs/server.pem'),
+}, async (request, response) => {
+  try {
+    const url = new URL(request.url, `https://${request.headers.host}`);
+    if (url.hostname === 'api.steampowered.com') return steamLibrary(response, url);
+    if (url.hostname === 'store.steampowered.com') return steamStore(response, url);
+    if (url.hostname !== 'fixtures') return json(response, { error: 'unknown_fixture_host' }, 404);
+    if (url.pathname === '/health') return json(response, { status: 'ok' });
+    if (url.pathname === '/observations') return json(response, observations);
+    return await oidc(request, response, url);
+  } catch (error) {
+    console.error('Fixture request failed:', error.message);
+    json(response, { error: 'fixture_error' }, 500);
+  }
+});
+server.listen(443, '0.0.0.0');

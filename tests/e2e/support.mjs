@@ -1,0 +1,60 @@
+import { expect, request } from '@playwright/test';
+
+export const app = process.env.NERDHUB_E2E_URL ?? 'https://app:8443';
+export const production = process.env.NERDHUB_E2E_PRODUCTION_URL ?? 'https://production:8443';
+export const identity = 'https://fixtures';
+export const botToken = 'fixture-bot-token';
+export const firstSteamId = '76561198000000001';
+export const secondSteamId = '76561198000000002';
+export const firstDiscordId = '100000000000000001';
+export const secondDiscordId = '100000000000000002';
+
+export async function client(baseURL = app, token) {
+  return request.newContext({
+    baseURL,
+    ignoreHTTPSErrors: true,
+    extraHTTPHeaders: token ? { Authorization: `Bearer ${token}` } : {},
+    timeout: 10_000,
+  });
+}
+
+export async function waitForApp(url = app) {
+  const api = await client(url);
+  try {
+    await expect.poll(async () => {
+      try { return (await api.get('/api/Version/health')).status(); }
+      catch { return 0; }
+    }, { message: `Waiting for ${url}`, timeout: 30_000 }).toBe(200);
+  } finally {
+    await api.dispose();
+  }
+}
+
+export async function restrictNetwork(context) {
+  const origins = new Set([new URL(app).origin, new URL(identity).origin]);
+  await context.route('**/*', route =>
+    origins.has(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+}
+
+export async function signIn(page, role) {
+  await page.goto(`${app}/api/session/login`);
+  await expect(page.getByRole('heading', { name: 'Fixture sign-in' })).toBeVisible();
+  await page.getByRole('button', { name: `Sign in as ${role}` }).click();
+  await expect(page).toHaveURL(`${app}/`);
+  const session = await page.request.get('/api/session');
+  await expect(session).toBeOK();
+  const profile = await session.json();
+  expect(profile.user).toMatchObject({ username: `fixture-${role}`, isAdmin: role === 'admin' });
+  expect(profile.csrfToken).toBeTruthy();
+  return profile.csrfToken;
+}
+
+export function query(path, entries = {}) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(entries)) {
+    for (const item of Array.isArray(value) ? value : [value]) {
+      params.append(key, String(item));
+    }
+  }
+  return params.size ? `${path}?${params}` : path;
+}

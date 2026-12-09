@@ -1,0 +1,15 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.app
+      additional_contexts:
+        backend: ../NerdHub-Backend
+        frontend: ../NerdHub-Frontend
+      args:
+        VERSION: local
+
+  discord:
+    build:
+      context: ../NerdHub-Discord
+      dockerfile: Dockerfile.discordbot
