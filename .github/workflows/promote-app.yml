@@ -1,0 +1,39 @@
+name: Promote staged app to production
+
+on:
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: Verified staging image digest, including the sha256 prefix
+        required: true
+        type: string
+
+permissions:
+  packages: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    env:
+      APP_IMAGE: ghcr.io/thenerdshub/nerdhub-app
+      STAGED_DIGEST: ${{ inputs.digest }}
+    steps:
+      - name: Validate staging digest
+        run: |
+          if [[ ! "$STAGED_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo 'Provide the sha256 digest from the staging workflow summary.' >&2
+            exit 2
+          fi
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote the verified digest
+        run: |
+          docker buildx imagetools create --prefer-index=false \
+            --tag "$APP_IMAGE:latest" "$APP_IMAGE@$STAGED_DIGEST"
+          digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$APP_IMAGE:latest" | jq -er '.digest')
+          test "$digest" = "$STAGED_DIGEST"
+          printf 'Promoted `%s@%s` to `latest`.\n' "$APP_IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"

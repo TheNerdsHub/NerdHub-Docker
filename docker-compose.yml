@@ -1,101 +1,56 @@
 services:
-  backend:
-    image: ghcr.io/thenerdshub/nerdhub-backend:latest
+  app:
+    image: ${APP_IMAGE:-ghcr.io/thenerdshub/nerdhub-app:latest}
+    restart: unless-stopped
     ports:
-      - "${BACKEND_PORT}:80"
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-9004}:8080"
     depends_on:
-      - mongo
+      mongo:
+        condition: service_healthy
     environment:
-      - ASPNETCORE_URLS=http://+:80 # Set this port to the same as the internal port
-      - BACKEND_MONGO_URI=${BACKEND_MONGO_URI}
-      - BACKEND_STEAM_API_KEY=${BACKEND_STEAM_API_KEY}
-      - BACKEND_CORS_ORIGINS=${BACKEND_CORS_ORIGINS}
-    networks:
-      nerdhub-network:
-        ipv4_address: 172.20.0.2
+      ASPNETCORE_URLS: http://+:8080
+      BACKEND_MONGO_URI: ${BACKEND_MONGO_URI:?Set the Mongo connection string using service name mongo}
+      BACKEND_STEAM_API_KEY: ${BACKEND_STEAM_API_KEY:-}
+      Steam__StoreCountry: ${STEAM_STORE_COUNTRY:-us}
+      Steam__StoreCurrency: ${STEAM_STORE_CURRENCY:-USD}
+      Auth__Authority: ${OIDC_AUTHORITY:-}
+      Auth__ClientId: ${OIDC_CLIENT_ID:-}
+      Auth__ClientSecret: ${OIDC_CLIENT_SECRET:-}
+      Auth__AdminSubject: ${OIDC_ADMIN_SUBJECT:-}
+      Auth__TrustedProxy: ${APP_TRUSTED_PROXY:-}
+      Auth__DiscordApiToken: ${NERDHUB_API_TOKEN:?Set a shared app and Discord API token}
+      Auth__DataProtectionPath: /app/keys
+      Community__Calendar: ${COMMUNITY_CALENDAR_URL:-}
+      Community__FileShare: ${COMMUNITY_FILE_SHARE_URL:-}
+      Community__KnowledgeBase: ${COMMUNITY_KNOWLEDGE_BASE_URL:-}
+      Community__BracketMaker: ${COMMUNITY_BRACKET_MAKER_URL:-}
+    volumes:
+      - app-keys:/app/keys
 
-  frontend:
-    image: ghcr.io/thenerdshub/nerdhub-frontend:latest
-    ports:
-      - "${FRONTEND_PORT}:80"
+  discord:
+    image: ${DISCORD_IMAGE:-ghcr.io/thenerdshub/nerdhub-discord:latest}
+    restart: unless-stopped
     depends_on:
-      - backend
-      - imgproxy
+      - app
     environment:
-      - API_URL_EXTERNAL=${API_URL_EXTERNAL}
-    networks:
-      nerdhub-network:
-        ipv4_address: 172.20.0.3
-
-  discordbot:
-    image: ghcr.io/thenerdshub/nerdhub-discord:latest
-    depends_on:
-      - mongo
-    environment:
-      - DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN}
-      - API_URL_INTERNAL=${API_URL_INTERNAL}
-    networks:
-      nerdhub-network:
-        ipv4_address: 172.20.0.4
-
-  imgproxy:
-    image: ghcr.io/imgproxy/imgproxy:latest
-    ports:
-      - "${IMGPROXY_PORT:-8080}:8080"
-    environment:
-      - IMGPROXY_ALLOWED_SOURCES=https://*.steamstatic.com/,https://*.akamaihd.net/
-      - IMGPROXY_MAX_SRC_RESOLUTION=100
-      - IMGPROXY_CACHE_TTL=31536000
-      - IMGPROXY_USE_ETAG=true
-      - IMGPROXY_AVIF_QUALITY=65
-      - IMGPROXY_WEBP_QUALITY=80
-      - IMGPROXY_JPEG_QUALITY=80
-      - IMGPROXY_FREE_MEMORY_INTERVAL=30
-      - IMGPROXY_MALLOC=tcmalloc
-    networks:
-      nerdhub-network:
-        ipv4_address: 172.20.0.6
+      API_URL_INTERNAL: http://app:8080
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:?Set the Discord bot token}
+      NERDHUB_API_TOKEN: ${NERDHUB_API_TOKEN:?Set a shared app and Discord API token}
 
   mongo:
-    image: mongo
-    ports:
-      - "${MONGODB_PORT}:27017"
+    image: ${MONGO_IMAGE:?Set the Mongo image tag to match your existing database major version}
+    restart: unless-stopped
     environment:
-      - MONGO_INITDB_ROOT_USERNAME=${MONGO_INITDB_ROOT_USERNAME}
-      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_INITDB_ROOT_PASSWORD}
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:?Set the Mongo username}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?Set the Mongo password}
     volumes:
       - mongo-data:/data/db
-    networks:
-      nerdhub-network:
-        ipv4_address: 172.20.0.5
-
-#postgres:
-#  image: postgres:latest
-#  ports:
-#    - "${POSTGRES_PORT}:5432"
-#  volumes:
-#    - postgres-data:/var/lib/postgresql/data
-#  networks:
-#    nerdhub-network:
-#      ipv4_address: 172.20.0.6
-#
-#  keycloak:
-#    image: quay.io/keycloak/keycloak:latest
-#    command: 
-#      - start-dev
-#    ports:
-#      - "${KEYCLOAK_PORT}:8080"
-#   networks:
-#     nerdhub-network:
-#       ipv4_address: 172.20.0.7
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
 
 volumes:
   mongo-data:
-# postgres-data:
-
-networks:
-  nerdhub-network:
-    driver: bridge
-    ipam:
-      config:
-        - subnet: 172.20.0.0/16
+  app-keys:

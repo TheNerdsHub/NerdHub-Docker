@@ -1,0 +1,131 @@
+services:
+  certificates:
+    build:
+      context: ./fixtures
+    image: ${E2E_RUN_ID}-fixtures
+    command: ["sh", "/fixtures/certificates.sh"]
+    volumes:
+      - certificates:/certs
+
+  fixtures:
+    image: ${E2E_RUN_ID}-fixtures
+    depends_on:
+      certificates:
+        condition: service_completed_successfully
+    volumes:
+      - certificates:/certs:ro
+    networks:
+      default:
+        aliases:
+          - api.steampowered.com
+          - store.steampowered.com
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('https://fixtures/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+    environment:
+      NODE_EXTRA_CA_CERTS: /certs/ca.pem
+
+  mongo:
+    image: mongo:8.0
+    volumes:
+      - data:/data/db
+      - ./fixtures/seed.js:/docker-entrypoint-initdb.d/seed.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.getSiblingDB('NH-Games').games.countDocuments() >= 55 ? 0 : 1)"]
+      interval: 1s
+      timeout: 5s
+      retries: 40
+
+  app:
+    image: ${E2E_RUN_ID}-app
+    build:
+      context: ../..
+      dockerfile: Dockerfile.app
+      additional_contexts:
+        backend: ${E2E_BACKEND_CONTEXT}
+        frontend: ${E2E_FRONTEND_CONTEXT}
+      args:
+        VERSION: ${E2E_APP_VERSION:-e2e-build}
+    depends_on:
+      fixtures:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    environment: &app-environment
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: https://+:8443
+      ASPNETCORE_Kestrel__Certificates__Default__Path: /certs/server.pfx
+      ASPNETCORE_Kestrel__Certificates__Default__Password: fixture-certificate
+      SSL_CERT_FILE: /certs/ca.pem
+      BACKEND_MONGO_URI: mongodb://mongo:27017/?serverSelectionTimeoutMS=3000
+      BACKEND_STEAM_API_KEY: fixture-steam-key
+      Steam__StoreCountry: us
+      Steam__StoreCurrency: USD
+      Auth__Authority: https://fixtures
+      Auth__ClientId: nerdhub-e2e
+      Auth__ClientSecret: fixture-client-secret
+      Auth__AdminSubject: fixture-admin
+      Auth__DiscordApiToken: fixture-bot-token
+      Auth__DataProtectionPath: /app/keys
+      Community__Calendar: https://fixtures/calendar
+    volumes:
+      - certificates:/certs:ro
+      - app-keys:/app/keys
+
+  production:
+    image: ${E2E_RUN_ID}-app
+    depends_on:
+      fixtures:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    environment:
+      <<: *app-environment
+      ASPNETCORE_ENVIRONMENT: Production
+      Auth__Authority: ""
+      Auth__ClientId: ""
+      Auth__ClientSecret: ""
+    volumes:
+      - certificates:/certs:ro
+      - production-keys:/app/keys
+      - type: volume
+        source: empty-web
+        target: /app/wwwroot
+        read_only: true
+        volume:
+          nocopy: true
+
+  tests:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      additional_contexts:
+        discord: ${E2E_DISCORD_CONTEXT}
+    image: ${E2E_RUN_ID}-tests
+    init: true
+    shm_size: "512m"
+    environment:
+      NERDHUB_E2E_URL: https://app:8443
+      NERDHUB_E2E_PRODUCTION_URL: https://production:8443
+      API_URL_INTERNAL: https://app:8443
+      NERDHUB_API_TOKEN: fixture-bot-token
+      DISCORD_BOT_TOKEN: fixture-discord-token-never-used-on-the-gateway
+      NODE_EXTRA_CA_CERTS: /certs/ca.pem
+      PLAYWRIGHT_JUNIT_OUTPUT_FILE: /artifacts/results.xml
+      E2E_APP_VERSION: ${E2E_APP_VERSION:-e2e-build}
+    volumes:
+      - certificates:/certs:ro
+      - ${E2E_ARTIFACTS}:/artifacts
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  data:
+  certificates:
+  app-keys:
+  production-keys:
+  empty-web:
