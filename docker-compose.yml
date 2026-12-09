@@ -38,7 +38,7 @@ services:
       NERDHUB_API_TOKEN: ${NERDHUB_API_TOKEN:?Set a shared app and Discord API token}
 
   mongo:
-    image: ${MONGO_IMAGE:?Set the Mongo image tag to match your existing database major version}
+    image: ${MONGO_IMAGE:-mongo:latest}
     restart: unless-stopped
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:?Set the Mongo username}

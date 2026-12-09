@@ -2,6 +2,31 @@
 
 Compose runs the unified ASP.NET Core and SvelteKit app, the Discord gateway bot, and MongoDB. Only the app publishes a host port. The browser uses same-origin `/api` requests, and the bot uses `http://app:8080` on the Compose network.
 
+## Fresh Production Install
+
+On a host with Docker Compose and OpenSSL, clone this repository and run setup:
+
+```sh
+git clone https://github.com/TheNerdsHub/NerdHub-Docker.git
+cd NerdHub-Docker
+./setup.sh
+docker compose up -d --pull always
+```
+
+Setup generates the MongoDB credentials and the shared app and bot API token. It
+prompts for the Discord bot token, an optional Steam Web API key for library
+imports, and OIDC settings if you enable sign-in. It validates the configuration
+with Compose and saves it to the gitignored `.env` file with owner-only permissions.
+For manual setup, copy `stack.env` to `.env` and fill in the values.
+
+All three images default to `:latest` for a fresh install. The app tag tracks the
+latest promoted unified release. Before pulling a newer MongoDB image for an
+existing volume, check the version change and follow MongoDB's upgrade procedure.
+See [Existing Deployment](#existing-deployment) for reusing a database.
+
+The app listens at `http://127.0.0.1:9004` by default. For browser sign-in, configure
+the HTTPS ingress and OIDC redirect URI as described under [Existing Deployment](#existing-deployment).
+
 ## Local Build
 
 Keep the four NerdHub checkouts side by side, with their usual repository names. With Docker Compose and Buildx installed, copy the values in `stack.env` into an untracked environment file, replace the sample values, then run:
@@ -13,6 +38,10 @@ docker compose --env-file /path/to/nerdhub.env -f docker-compose.yml -f compose.
 The app defaults to `http://127.0.0.1:9004`. The app container uses secure login cookies in production, so configure HTTPS for browser sign-in. For frontend development, Vite proxies `/api` to the backend on port 5172.
 
 ## Existing Deployment
+
+If you run `./setup.sh` for an existing deployment, select the existing-volume option
+and enter the current MongoDB image and credentials. Retain the project name and
+apply the remaining deployment settings below before starting Compose.
 
 1. Retain the current Compose project name so `mongo-data` resolves to the existing volume. Back up and verify the Mongo data, set `MONGO_IMAGE` to the current database version, and confirm the game document IDs satisfy the backend’s [Mongo migration requirements](https://github.com/TheNerdsHub/NerdHub-Backend#game-identity).
 2. Configure `BACKEND_MONGO_URI` with the existing database credentials and the hostname `mongo:27017`. Keep the password and Discord bot token in deployment secrets. Set `NERDHUB_API_TOKEN` to a new random secret used only between the app and bot.
