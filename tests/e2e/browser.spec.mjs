@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { app, restrictNetwork, signIn } from './support.mjs';
+import { app, appVersion, restrictNetwork, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
@@ -30,7 +30,7 @@ test('browse, page, search, and return to the same library results', async ({ pa
   expect(pageErrors).toEqual([]);
 
   await page.goto('/about');
-  await expect(page.getByText('e2e-build', { exact: true })).toBeVisible();
+  await expect(page.getByText(appVersion, { exact: true })).toBeVisible();
   await page.goto('/a-page-that-does-not-exist');
   await expect(page.getByRole('heading', { name: 'SYS_404' })).toBeVisible();
 });

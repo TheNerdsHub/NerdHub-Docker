@@ -2,6 +2,7 @@ import { expect, request } from '@playwright/test';
 
 export const app = process.env.NERDHUB_E2E_URL ?? 'https://app:8443';
 export const production = process.env.NERDHUB_E2E_PRODUCTION_URL ?? 'https://production:8443';
+export const appVersion = process.env.E2E_APP_VERSION ?? 'e2e-build';
 export const identity = 'https://fixtures';
 export const botToken = 'fixture-bot-token';
 export const firstSteamId = '76561198000000001';

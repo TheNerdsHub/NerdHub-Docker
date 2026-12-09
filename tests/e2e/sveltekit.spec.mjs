@@ -3,7 +3,7 @@ import { app, firstSteamId, restrictNetwork, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
-test('catalog restores saved preferences and gives shareable filters priority', async ({ page }) => {
+test('only the bare catalog restores saved preferences and shared searches use URL filters', async ({ page }) => {
   await page.goto('/about');
   await page.evaluate(() => {
     localStorage.setItem('gamesPage_q', JSON.stringify('Fixture Al'));
@@ -14,10 +14,25 @@ test('catalog restores saved preferences and gives shareable filters priority', 
   await expect(page.locator('main a[href="/games/200"]')).toBeVisible();
   await expect(page.locator('main a[href="/games/201"]')).toHaveCount(0);
 
+  await page.goto('/games?q=Fixture+Alpine');
+  await expect(page.locator('main a[href="/games/201"]')).toBeVisible();
+
   await page.goto('/games?q=Fixture+Alpine&genres=Adventure');
   await expect(page.getByPlaceholder('Search games...').filter({ visible: true })).toHaveValue('Fixture Alpine');
   await expect(page.locator('main a[href="/games/201"]')).toBeVisible();
   await expect(page.locator('main a[href="/games/200"]')).toHaveCount(0);
+});
+
+test('pagination carries effective preferences into the catalog URL', async ({ page }) => {
+  await page.goto('/about');
+  await page.evaluate(() => {
+    localStorage.setItem('gamesPage_sortBy', JSON.stringify('name'));
+  });
+  await page.goto('/games');
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page).toHaveURL(`${app}/games?sort=name&page=2`);
+  await page.getByRole('button', { name: 'Previous', exact: true }).click();
+  await expect(page).toHaveURL(`${app}/games?sort=name`);
 });
 
 test('quote archive restores stored facets and groups the results', async ({ page }) => {

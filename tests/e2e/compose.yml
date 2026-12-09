@@ -47,7 +47,7 @@ services:
         backend: ${E2E_BACKEND_CONTEXT}
         frontend: ${E2E_FRONTEND_CONTEXT}
       args:
-        VERSION: e2e-build
+        VERSION: ${E2E_APP_VERSION:-e2e-build}
     depends_on:
       fixtures:
         condition: service_healthy
@@ -114,6 +114,7 @@ services:
       DISCORD_BOT_TOKEN: fixture-discord-token-never-used-on-the-gateway
       NODE_EXTRA_CA_CERTS: /certs/ca.pem
       PLAYWRIGHT_JUNIT_OUTPUT_FILE: /artifacts/results.xml
+      E2E_APP_VERSION: ${E2E_APP_VERSION:-e2e-build}
     volumes:
       - certificates:/certs:ro
       - ${E2E_ARTIFACTS}:/artifacts

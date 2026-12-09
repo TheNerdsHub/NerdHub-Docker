@@ -69,7 +69,7 @@ test('game details show requirements, storefront links and expandable playtime, 
   await page.getByRole('button', { name: '1 selected', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'First fixture player', checked: true }).click();
   await page.keyboard.press('Escape');
-  await expect(page).toHaveURL(`${app}/games`);
+  await expect(page).toHaveURL(`${app}/games?page=1`);
   await expect(page.locator('main a[href="/games/201"]')).toBeVisible();
 
   await page.goto('/games/999');

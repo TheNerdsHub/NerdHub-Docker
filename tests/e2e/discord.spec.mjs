@@ -54,6 +54,9 @@ test('linking, monitoring, quote capture, daily/random quotes, ping, and readine
   const rejected = await runCommand('users/linkSteam', { steamid: steamId, username: 'FixtureBotUser' },
     { user: { id: '100000000000000099' } });
   expect(rejected[0]).toMatch(/already linked/);
+  const relink = await runCommand('users/linkSteam', { steamid: '76561198000000030', username: 'FixtureBotUser' },
+    { user: { id: '100000000000000029' } });
+  expect(relink[0]).toMatch(/Steam or Discord account is already linked/);
 
   const channel = {
     id: '200000000000000071', name: 'bot-fixture', type: 0,

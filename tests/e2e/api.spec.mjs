@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import {
-  app, production, identity, botToken, firstSteamId, secondSteamId, firstDiscordId, secondDiscordId,
+  app, appVersion, production, identity, botToken, firstSteamId, secondSteamId, firstDiscordId, secondDiscordId,
   client, query, restrictNetwork, signIn, waitForApp,
 } from './support.mjs';
 
@@ -78,9 +78,9 @@ test.describe('Every registered HTTP endpoint', () => {
   });
 
   test('application metadata, Development docs, static assets, and OIDC policies', async () => {
-    expect(await get('anon', '/api/info')).toMatchObject({ service: 'NerdHub API', version: 'e2e-build' });
+    expect(await get('anon', '/api/info')).toMatchObject({ service: 'NerdHub API', version: appVersion });
     const version = await get('anon', '/api/Version');
-    expect(version).toMatchObject({ appVersion: 'e2e-build', latestBackendGitTag: null });
+    expect(version).toMatchObject({ appVersion, latestBackendGitTag: null });
     expect(await get('anon', '/api/Version/health')).toMatchObject({ status: 'Healthy' });
     expect(await get('anon', '/api/Version/ready')).toMatchObject({ status: 'Ready' });
 
@@ -193,6 +193,7 @@ test.describe('Every registered HTTP endpoint', () => {
       steamId: firstSteamId, discordId: firstDiscordId,
     }));
     const mapping = { steamId: '76561198000000019', username: 'New fixture player', discordId: '100000000000000019' };
+    const mappingRoute = '/api/Games/add-or-update-user-mapping';
     await call('member', 'POST', '/api/Games/add-or-update-user-mapping', 403, { body: mapping });
     await call('bot', 'POST', '/api/Games/add-or-update-user-mapping', 400, { body: { ...mapping, steamId: '123' } });
     await post('bot', '/api/Games/add-or-update-user-mapping', mapping);
@@ -201,6 +202,24 @@ test.describe('Every registered HTTP endpoint', () => {
     expect(await get('bot', '/api/Games/get-all-usernames')).toContainEqual(expect.objectContaining({
       steamId: mapping.steamId, discordId: mapping.discordId, nickname: 'Admin updated',
     }));
+
+    const otherSteam = { ...mapping, steamId: '76561198000000087' };
+    await call('bot', 'POST', mappingRoute, 409, { body: { ...otherSteam, discordId: firstDiscordId } });
+    await call('admin', 'POST', mappingRoute, 409, { body: { ...otherSteam, discordId: firstDiscordId } });
+    const originalLink = await post('bot', '/api/game-lookup/shared', {
+      participants: [firstDiscordId, secondDiscordId], discordIds: true,
+    });
+    expect(originalLink).toMatchObject({ unresolved: [], games: [{ appid: 200 }] });
+
+    const simultaneous = [otherSteam, { ...otherSteam, steamId: '76561198000000088' }];
+    const discordId = '100000000000000087';
+    const responses = await Promise.all(simultaneous.map(body =>
+      call('bot', 'POST', mappingRoute, [200, 409], { body: { ...body, discordId } })));
+    expect(responses.map(response => response.status()).sort()).toEqual([200, 409]);
+    const rejectedLink = simultaneous[responses.findIndex(response => response.status() === 409)];
+    await post('admin', mappingRoute, { ...rejectedLink, discordId: '' });
+    await post('admin', mappingRoute, { ...rejectedLink, steamId: '76561198000000090', discordId: '' });
+    expect((await get('bot', '/api/Games/get-all-usernames')).filter(row => row.discordId === discordId)).toHaveLength(1);
   });
 
   test('quote paging, daily selection, capture deduplication, deletion, and channel configuration', async () => {

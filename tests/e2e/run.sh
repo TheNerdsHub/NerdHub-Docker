@@ -14,6 +14,11 @@ resolve_checkout() {
 export E2E_BACKEND_CONTEXT="$(resolve_checkout "${E2E_BACKEND_CONTEXT:-$project_dir/../NerdHub-Backend}")"
 export E2E_FRONTEND_CONTEXT="$(resolve_checkout "${E2E_FRONTEND_CONTEXT:-$project_dir/../NerdHub-Frontend}")"
 export E2E_DISCORD_CONTEXT="$(resolve_checkout "${E2E_DISCORD_CONTEXT:-$project_dir/../NerdHub-Discord}")"
+
+if [[ -n "${E2E_APP_ARCHIVE:-}" ]] && (( $# != 0 )); then
+  printf 'Exporting the release image requires a full end-to-end test run.\n' >&2
+  exit 2
+fi
 run_dir="$(mktemp -d "${TMPDIR:-/tmp}/nerdhub-e2e.XXXXXXXX")"
 export E2E_RUN_ID="nerdhub-e2e-${run_dir##*.}"
 E2E_RUN_ID="${E2E_RUN_ID,,}"
@@ -48,4 +53,12 @@ if (( $# == 0 )); then
   "${compose[@]}" stop mongo
   "${run_tests[@]}" -e E2E_OUTAGE=1 -e PLAYWRIGHT_JUNIT_OUTPUT_FILE=/artifacts/outage.xml \
     tests npm test -- outage.spec.mjs
+fi
+
+if [[ -n "${E2E_APP_ARCHIVE:-}" ]]; then
+  mkdir -p -- "$(dirname -- "$E2E_APP_ARCHIVE")"
+  app_image="$E2E_RUN_ID-app"
+  image_id="$(docker image inspect --format '{{.Id}}' "$app_image")"
+  docker image save "$app_image" | gzip -1 > "$E2E_APP_ARCHIVE"
+  printf '%s\n%s\n' "$app_image" "$image_id" > "$E2E_APP_ARCHIVE.image"
 fi

@@ -46,8 +46,12 @@ measurements, and output.
 
 ## Publishing and rollout
 
-The **Publish unified app** workflow builds SvelteKit into the ASP.NET image and publishes
-it under an immutable tag and `latest` after verification. Pin the current production image
-by tag or digest before staging a new release. Use the new immutable tag for staging and
-verify sign-in and sign-out with the configured provider before switching production.
-Keep the previous image reference available for rollback.
+1. Run **Publish unified staging image** with the Backend, Frontend, and Discord refs
+   for the release. It checks out each ref once, runs the unit and end-to-end suites,
+   and publishes the same image that ran in the test stack. The workflow summary
+   records the staging tag and image digest.
+2. Deploy the digest to staging using `APP_IMAGE` and verify sign-in and sign-out
+   with the configured provider.
+3. Run **Promote staged app to production** with that digest to move `latest`
+   to the staged image. A production deployment that pins `APP_IMAGE` can update
+   directly to the verified digest. Keep the previous image reference for rollback.
