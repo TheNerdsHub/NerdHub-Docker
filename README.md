@@ -1,8 +1,8 @@
-# NerdHub deployment
+# NerdHub Deployment
 
 Compose runs the unified ASP.NET Core and SvelteKit app, the Discord gateway bot, and MongoDB. Only the app publishes a host port. The browser uses same-origin `/api` requests, and the bot uses `http://app:8080` on the Compose network.
 
-## Local build
+## Local Build
 
 Keep the four NerdHub checkouts side by side, with their usual repository names. With Docker Compose and Buildx installed, copy the values in `stack.env` into an untracked environment file, replace the sample values, then run:
 
@@ -12,7 +12,7 @@ docker compose --env-file /path/to/nerdhub.env -f docker-compose.yml -f compose.
 
 The app defaults to `http://127.0.0.1:9004`. The app container uses secure login cookies in production, so configure HTTPS for browser sign-in. For frontend development, Vite proxies `/api` to the backend on port 5172.
 
-## Existing deployment
+## Existing Deployment
 
 1. Retain the current Compose project name so `mongo-data` resolves to the existing volume. Back up and verify the Mongo data, set `MONGO_IMAGE` to the current database version, and confirm the game document IDs satisfy the backend’s [Mongo migration requirements](https://github.com/TheNerdsHub/NerdHub-Backend#game-identity).
 2. Configure `BACKEND_MONGO_URI` with the existing database credentials and the hostname `mongo:27017`. Keep the password and Discord bot token in deployment secrets. Set `NERDHUB_API_TOKEN` to a new random secret used only between the app and bot.
@@ -24,7 +24,7 @@ The public game library works without OIDC. Quote history requires sign-in, and 
 
 Set any of the optional `COMMUNITY_*_URL` variables in `stack.env` to show those home-page links.
 
-## Steam Store prices
+## Steam Store Prices
 
 The app uses one Steam Store region for both metadata and bulk price requests. Set
 `STEAM_STORE_COUNTRY` and `STEAM_STORE_CURRENCY` together. The defaults are `us` and
@@ -32,19 +32,19 @@ The app uses one Steam Store region for both metadata and bulk price requests. S
 After deployment, run a price refresh from the Admin page to replace older mixed-currency
 records. Until then, older prices are marked unverified and excluded from price ranking.
 
-## End-to-end tests
+## End-to-End Tests
 
 Run `./tests/e2e/run.sh` from this repository to exercise every API operation, Chromium user
 flows, and compiled Discord handlers against a disposable stack. See the
 [test suite guide](tests/e2e/README.md) for prerequisites, filtered runs, and reports.
 
-## Mobile catalog benchmark
+## Mobile Catalog Benchmark
 
 Run `./tests/mobile-benchmark/run.sh` to measure the unified app with the mobile catalog
 benchmark. The [benchmark guide](tests/mobile-benchmark/README.md) describes the controls,
 measurements, and output.
 
-## Publishing and rollout
+## Publishing and Rollout
 
 1. Run **Publish unified staging image** with the Backend, Frontend, and Discord refs
    for the release. It checks out each ref once, runs the unit and end-to-end suites,
