@@ -1,34 +1,44 @@
-name: Publish unified staging image
+name: Publish unified app image
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       backend_ref:
         description: Backend ref
         required: true
         type: string
+        default: main
       frontend_ref:
         description: Frontend ref
         required: true
         type: string
+        default: main
 
       discord_ref:
         description: Discord ref to verify with the app
         type: string
         default: main
 
+concurrency:
+  group: nerdhub-app-release
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
 jobs:
   e2e:
+    if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
     uses: ./.github/workflows/e2e.yml
     with:
-      backend_ref: ${{ inputs.backend_ref }}
-      frontend_ref: ${{ inputs.frontend_ref }}
-      discord_ref: ${{ inputs.discord_ref }}
+      backend_ref: ${{ inputs.backend_ref || 'main' }}
+      frontend_ref: ${{ inputs.frontend_ref || 'main' }}
+      discord_ref: ${{ inputs.discord_ref || 'main' }}
       export_image: true
     secrets:
       NERDHUB_CHECKOUT_TOKEN: ${{ secrets.NERDHUB_CHECKOUT_TOKEN }}
@@ -36,11 +46,16 @@ jobs:
     needs: e2e
     runs-on: ubuntu-latest
     permissions:
+      contents: write
       packages: write
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     env:
       APP_IMAGE: ghcr.io/thenerdshub/nerdhub-app
       APP_VERSION: ${{ needs.e2e.outputs.image_tag }}
+      SOURCE_COMMITS: ${{ needs.e2e.outputs.source_commits }}
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           name: nerdhub-verified-app
@@ -51,16 +66,42 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push the verified image for staging
+      - name: Publish the versioned image
+        id: publish
         run: |
           archive="$RUNNER_TEMP/nerdhub-release/app.tar.gz"
           mapfile -t tested_image < "$archive.image"
           docker image load --input "$archive"
           test "$(docker image inspect --format '{{.Id}}' "${tested_image[0]}")" = "${tested_image[1]}"
-          staging_ref="$APP_IMAGE:$APP_VERSION"
-          docker image tag "${tested_image[0]}" "$staging_ref"
-          docker image push "$staging_ref"
-          digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$staging_ref" | jq -er '.digest')
+          version_ref="$APP_IMAGE:$APP_VERSION"
+          docker image tag "${tested_image[0]}" "$version_ref"
+          docker image push "$version_ref"
+          digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$version_ref" | jq -er '.digest')
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          printf 'Staging image `%s`\n\nVerified digest `%s@%s`\n' \
-            "$staging_ref" "$APP_IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Published image `%s`\n\nVerified digest `%s@%s`\n' \
+            "$version_ref" "$APP_IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Create the release Git tag
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          ref="refs/tags/$APP_VERSION"
+          message=$(printf 'Release %s\n\n%s@%s\n\n%s' "$APP_VERSION" "$APP_IMAGE" "$DIGEST" "$SOURCE_COMMITS")
+          if [[ -n "$(git ls-remote --refs origin "$ref")" ]]; then
+            git fetch --no-tags origin "$ref:$ref"
+            test "$(git rev-parse "$ref^{commit}")" = "$(git rev-parse HEAD)"
+            test "$(git for-each-ref --format='%(contents)' "$ref")" = "$message"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git tag -a "$APP_VERSION" -m "$message"
+          git push origin "$ref"
+
+  latest:
+    needs: image
+    permissions:
+      packages: write
+    uses: ./.github/workflows/promote-app.yml
+    with:
+      digest: ${{ needs.image.outputs.digest }}

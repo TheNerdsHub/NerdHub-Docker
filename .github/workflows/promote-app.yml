@@ -4,7 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       digest:
-        description: Verified staging image digest, including the sha256 prefix
+        description: Verified image digest, including the sha256 prefix
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      digest:
         required: true
         type: string
 
@@ -13,15 +18,19 @@ permissions:
 
 jobs:
   promote:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    concurrency:
+      group: nerdhub-app-latest
+      cancel-in-progress: false
     env:
       APP_IMAGE: ghcr.io/thenerdshub/nerdhub-app
-      STAGED_DIGEST: ${{ inputs.digest }}
+      IMAGE_DIGEST: ${{ inputs.digest }}
     steps:
-      - name: Validate staging digest
+      - name: Validate image digest
         run: |
-          if [[ ! "$STAGED_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo 'Provide the sha256 digest from the staging workflow summary.' >&2
+          if [[ ! "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo 'Provide the sha256 digest from the publish workflow summary.' >&2
             exit 2
           fi
       - uses: docker/setup-buildx-action@v4
@@ -33,7 +42,7 @@ jobs:
       - name: Promote the verified digest
         run: |
           docker buildx imagetools create --prefer-index=false \
-            --tag "$APP_IMAGE:latest" "$APP_IMAGE@$STAGED_DIGEST"
+            --tag "$APP_IMAGE:latest" "$APP_IMAGE@$IMAGE_DIGEST"
           digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$APP_IMAGE:latest" | jq -er '.digest')
-          test "$digest" = "$STAGED_DIGEST"
+          test "$digest" = "$IMAGE_DIGEST"
           printf 'Promoted `%s@%s` to `latest`.\n' "$APP_IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"

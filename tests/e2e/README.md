@@ -47,8 +47,8 @@ Run **End-to-end tests** from the GitHub Actions tab to run both apps' unit test
 isolated stack for chosen refs without publishing. The expanded frontend scenarios include
 mobile navigation, owner deep links, quote facets, sign-out, and admin jobs.
 
-**Publish unified staging image** exports the exact app image used by a successful
+**Publish unified app image** exports the exact app image used by a successful
 full run, including the outage check. The publish job loads that archive and verifies
-the image ID before pushing the staging tag.
+the image ID before pushing the versioned image and updating `latest` by digest.
 For private sibling repositories, set the `NERDHUB_CHECKOUT_TOKEN` Actions secret to a
 token with read access to those repositories.

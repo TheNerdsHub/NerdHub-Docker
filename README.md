@@ -20,7 +20,7 @@ with Compose and saves it to the gitignored `.env` file with owner-only permissi
 For manual setup, copy `stack.env` to `.env` and fill in the values.
 
 All three images default to `:latest` for a fresh install. The app tag tracks the
-latest promoted unified release. Before pulling a newer MongoDB image for an
+latest published unified release. Before pulling a newer MongoDB image for an
 existing volume, check the version change and follow MongoDB's upgrade procedure.
 See [Existing Deployment](#existing-deployment) for reusing a database.
 
@@ -75,12 +75,26 @@ measurements, and output.
 
 ## Publishing and Rollout
 
-1. Run **Publish unified staging image** with the Backend, Frontend, and Discord refs
-   for the release. It checks out each ref once, runs the unit and end-to-end suites,
-   and publishes the same image that ran in the test stack. The workflow summary
-   records the staging tag and image digest.
-2. Deploy the digest to staging using `APP_IMAGE` and verify sign-in and sign-out
-   with the configured provider.
-3. Run **Promote staged app to production** with that digest to move `latest`
-   to the staged image. A production deployment that pins `APP_IMAGE` can update
-   directly to the verified digest. Keep the previous image reference for rollback.
+**Publish unified app image** runs on pushes to `main` in this repository. Backend
+and Frontend also dispatch it after their `main` checks pass. These automatic
+releases use the current `main` of Backend, Frontend, and Discord. To release
+specific refs, run the workflow manually from the Actions tab on `main`.
+
+Set the `NERDHUB_RELEASE_TOKEN` Actions secret in both source repositories to enable
+cross-repository dispatch. Use a fine-grained GitHub token with access to
+`TheNerdsHub/NerdHub-Docker` and **Actions: Read and write** permission on that repository.
+
+After the unit and end-to-end suites pass, the workflow publishes the exact tested
+image to GHCR and tags this repository with the same version. Tags use Central Time
+in the form `vYYYY.MM.DD.HHMMSS-<run-id>.<attempt>`. The Git tag records the
+source commits and image digest. The workflow then sets `latest` to that digest.
+
+On the server, `docker compose up -d --pull always` picks up the latest release.
+To roll back a deployment, set `APP_IMAGE` to a previous verified digest and
+start Compose again. To roll back the shared `latest` tag, run **Promote staged
+app to production** with the verified digest.
+
+The standalone `ghcr.io/thenerdshub/nerdhub-backend` and
+`ghcr.io/thenerdshub/nerdhub-frontend` packages are deprecated. Migrate existing
+deployments to `ghcr.io/thenerdshub/nerdhub-app` using the
+[deployment steps](#existing-deployment).

@@ -34,6 +34,9 @@ on:
       image_tag:
         description: Unique registry tag for the verified image
         value: ${{ jobs.suite.outputs.image_tag }}
+      source_commits:
+        description: Source commits included in the tested release
+        value: ${{ jobs.suite.outputs.source_commits }}
     secrets:
       NERDHUB_CHECKOUT_TOKEN:
         required: false
@@ -47,6 +50,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       image_tag: ${{ steps.version.outputs.image_tag }}
+      source_commits: ${{ steps.version.outputs.source_commits }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -100,11 +104,14 @@ jobs:
         if: inputs.export_image
         id: version
         run: |
-          backend_commit=$(git -C source-backend rev-parse --short=12 HEAD)
-          frontend_commit=$(git -C source-frontend rev-parse --short=12 HEAD)
-          discord_commit=$(git -C source-discord rev-parse --short=12 HEAD)
-          tag="${GITHUB_SHA:0:12}-${backend_commit}-${frontend_commit}-${discord_commit}-${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+          backend_commit=$(git -C source-backend rev-parse HEAD)
+          frontend_commit=$(git -C source-frontend rev-parse HEAD)
+          discord_commit=$(git -C source-discord rev-parse HEAD)
+          timestamp=$(TZ=America/Chicago date +'%Y.%m.%d.%H%M%S')
+          tag="v$timestamp-$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
           echo "image_tag=$tag" >> "$GITHUB_OUTPUT"
+          printf 'source_commits=Backend %s, Frontend %s, Discord %s\n' \
+            "$backend_commit" "$frontend_commit" "$discord_commit" >> "$GITHUB_OUTPUT"
           echo "E2E_APP_VERSION=$tag" >> "$GITHUB_ENV"
           echo "E2E_APP_ARCHIVE=$RUNNER_TEMP/nerdhub-release/app.tar.gz" >> "$GITHUB_ENV"
       - name: Run the isolated test stack
