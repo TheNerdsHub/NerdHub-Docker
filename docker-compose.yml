@@ -18,6 +18,7 @@ services:
       Auth__ClientSecret: ${OIDC_CLIENT_SECRET:-}
       Auth__AdminSubject: ${OIDC_ADMIN_SUBJECT:-}
       Auth__LocalAdminPasswordSha256: ${LOCAL_ADMIN_PASSWORD_SHA256:-}
+      Auth__LocalAdminAllowLanHttp: ${LOCAL_ADMIN_ALLOW_LAN_HTTP:-false}
       Auth__TrustedProxy: ${APP_TRUSTED_PROXY:-}
       Auth__DiscordApiToken: ${NERDHUB_API_TOKEN:?Set a shared app and Discord API token}
       Auth__DataProtectionPath: /app/keys

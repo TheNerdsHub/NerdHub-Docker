@@ -45,6 +45,12 @@ Open NerdHub over HTTPS or connect through an SSH tunnel and open
 `http://localhost:9004` in a browser that supports secure cookies on localhost.
 For the default port and bind address, run
 `ssh -N -L 9004:127.0.0.1:9004 your-user@nerdhub-host` on your computer.
+
+For a private LAN deployment, set `LOCAL_ADMIN_ALLOW_LAN_HTTP=true` in `.env`
+and recreate the app. Open `http://<private-ip>:9004` directly on the LAN. This
+sends the password and session cookie without HTTPS encryption. Remove the
+setting and local admin password hash before exposing the app to the internet.
+
 Choose **Sign in** and enter the generated password. The local session opens the
 Admin screen. Completing the OIDC configuration disables local sign-in and
 invalidates local admin sessions. Removing the hash and recreating the app also
