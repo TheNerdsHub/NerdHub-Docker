@@ -30,7 +30,13 @@ test('browse, page, search, and return to the same library results', async ({ pa
   expect(pageErrors).toEqual([]);
 
   await page.goto('/about');
-  await expect(page.getByText(appVersion, { exact: true })).toBeVisible();
+  const appRelease = page.getByRole('heading', { name: 'NerdHub App' }).locator('..');
+  const discordRelease = page.getByRole('heading', { name: 'Discord Bot' }).locator('..');
+  await expect(appRelease.getByText(appVersion, { exact: true })).toHaveCount(2);
+  await expect(appRelease.getByText('Up to date')).toBeVisible();
+  await expect(discordRelease.getByText('v2024.01.01.000000')).toBeVisible();
+  await expect(discordRelease.getByText('v2024.02.01.000000')).toBeVisible();
+  await expect(discordRelease.getByText('Update available')).toBeVisible();
   await page.goto('/a-page-that-does-not-exist');
   await expect(page.getByRole('heading', { name: 'SYS_404' })).toBeVisible();
 });

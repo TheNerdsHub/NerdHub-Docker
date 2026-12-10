@@ -81,6 +81,10 @@ test.describe('Every registered HTTP endpoint', () => {
     expect(await get('anon', '/api/info')).toMatchObject({ service: 'NerdHub API', version: appVersion });
     const version = await get('anon', '/api/Version');
     expect(version).toMatchObject({ appVersion, latestBackendGitTag: null });
+    expect(await get('anon', '/api/Version/releases')).toEqual({
+      app: { deployedVersion: appVersion, latestVersion: appVersion },
+      discord: { deployedVersion: 'v2024.01.01.000000', latestVersion: 'v2024.02.01.000000' },
+    });
     expect(await get('anon', '/api/Version/health')).toMatchObject({ status: 'Healthy' });
     expect(await get('anon', '/api/Version/ready')).toMatchObject({ status: 'Ready' });
 

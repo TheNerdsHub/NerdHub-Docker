@@ -22,6 +22,7 @@ services:
       Auth__TrustedProxy: ${APP_TRUSTED_PROXY:-}
       Auth__DiscordApiToken: ${NERDHUB_API_TOKEN:?Set a shared app and Discord API token}
       Auth__DataProtectionPath: /app/keys
+      ReleaseStatus__DiscordVersionUrl: http://discord:8081/version
       Community__Calendar: ${COMMUNITY_CALENDAR_URL:-}
       Community__FileShare: ${COMMUNITY_FILE_SHARE_URL:-}
       Community__KnowledgeBase: ${COMMUNITY_KNOWLEDGE_BASE_URL:-}
@@ -36,6 +37,7 @@ services:
       - app
     environment:
       API_URL_INTERNAL: http://app:8080
+      DISCORD_VERSION_PORT: "8081"
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:?Set the Discord bot token}
       NERDHUB_API_TOKEN: ${NERDHUB_API_TOKEN:?Set a shared app and Discord API token}
 

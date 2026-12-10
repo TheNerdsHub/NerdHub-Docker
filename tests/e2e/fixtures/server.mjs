@@ -23,6 +23,29 @@ function html(response, body) {
   response.end(`<!doctype html><html lang="en"><title>NerdHub test identity provider</title>${body}</html>`);
 }
 
+function registry(request, response, url) {
+  const token = 'fixture-registry-token';
+  if (url.pathname === '/token') return json(response, { token });
+  if (request.headers.authorization !== 'Bearer ' + token) return json(response, { error: 'token_required' }, 401);
+  const match = url.pathname.match(/^\/v2\/thenerdshub\/(nerdhub-app|nerdhub-discord)\/(manifests|blobs)\/(.+)$/);
+  if (!match) return json(response, { error: 'unknown_package' }, 404);
+  const [, image, kind, reference] = match;
+  const version = image === 'nerdhub-app' ? process.env.E2E_APP_VERSION : 'v2024.02.01.000000';
+  const imageManifest = 'sha256:' + 'a'.repeat(64);
+  const config = 'sha256:' + 'b'.repeat(64);
+  if (kind === 'manifests') {
+    if (image === 'nerdhub-discord' && reference === 'latest') {
+      return json(response, { manifests: [
+        { digest: 'sha256:' + 'c'.repeat(64), platform: { os: 'unknown', architecture: 'unknown' } },
+        ...['amd64', 'arm64'].map(architecture => ({ digest: imageManifest, platform: { os: 'linux', architecture } })),
+      ] });
+    }
+    if (reference === 'latest' || reference === imageManifest) return json(response, { config: { digest: config } });
+  }
+  if (kind === 'blobs' && reference === config) return json(response, { config: { Env: ['VERSION=' + version] } });
+  return json(response, { error: 'unknown_image_ref' }, 404);
+}
+
 function attribute(value) {
   return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
@@ -204,6 +227,10 @@ const server = createServer({
     if (url.hostname !== 'fixtures') return json(response, { error: 'unknown_fixture_host' }, 404);
     if (url.pathname === '/health') return json(response, { status: 'ok' });
     if (url.pathname === '/observations') return json(response, observations);
+    if (url.pathname === '/discord-version') return json(response, { version: 'v2024.01.01.000000' });
+    if ((url.pathname === '/token' && url.searchParams.get('service') === 'ghcr.io') || url.pathname.startsWith('/v2/')) {
+      return registry(request, response, url);
+    }
     return await oidc(request, response, url);
   } catch (error) {
     console.error('Fixture request failed:', error.message);

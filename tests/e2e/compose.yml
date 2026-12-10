@@ -26,6 +26,7 @@ services:
       retries: 30
     environment:
       NODE_EXTRA_CA_CERTS: /certs/ca.pem
+      E2E_APP_VERSION: ${E2E_APP_VERSION:-e2e-build}
 
   mongo:
     image: mongo:8.0
@@ -70,6 +71,8 @@ services:
       Auth__DiscordApiToken: fixture-bot-token
       Auth__DataProtectionPath: /app/keys
       Community__Calendar: https://fixtures/calendar
+      ReleaseStatus__RegistryOrigin: https://fixtures
+      ReleaseStatus__DiscordVersionUrl: https://fixtures/discord-version
     volumes:
       - certificates:/certs:ro
       - app-keys:/app/keys

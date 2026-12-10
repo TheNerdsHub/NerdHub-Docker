@@ -104,6 +104,11 @@ measurements, and output.
 
 ## Publishing and Rollout
 
+The About page shows deployed and published versions for the unified app and
+Discord bot. It checks the GHCR images tagged `latest` and caches published
+versions for five minutes. The app reads the deployed Discord version on the
+Compose network.
+
 **Publish unified app image** runs on pushes to `main` in this repository. Backend
 and Frontend also dispatch it after their `main` checks pass. These automatic
 releases use the current `main` of Backend, Frontend, and Discord. To release

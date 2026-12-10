@@ -95,6 +95,29 @@ test('home changes from sign-in prompt to daily quote and keeps configured commu
   await expect(page.getByRole('link', { name: /Calendar/ })).toBeVisible();
 });
 
+test('quote controls and long facet labels stay inside the sidebar', async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 650 });
+  await signIn(page, 'member');
+  const longName = 'LongDiscordDisplayName'.repeat(8);
+  await page.route('**/api/Quotes/filters', route => route.fulfill({
+    json: { persons: ['Alice', longName], submitters: [], channels: [] },
+  }));
+  await page.goto('/quotes');
+  const sidebar = page.getByRole('complementary').filter({ has: page.getByRole('heading', { name: 'Quote Library' }) });
+  await sidebar.getByRole('button', { name: 'All Quotees' }).click();
+  const option = sidebar.getByRole('menuitemcheckbox', { name: longName });
+  await expect(option).toBeVisible();
+  const bounds = await sidebar.boundingBox();
+  for (const control of [sidebar.getByRole('searchbox'), sidebar.getByRole('button', { name: 'All Quotees' }), option]) {
+    const box = await control.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(bounds.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+  }
+  expect(bounds.height).toBeLessThan(650);
+  await option.click();
+  await expect(option).toHaveAttribute('aria-checked', 'true');
+});
+
 test('quote date, person, and channel filters combine with paging and table sorting', async ({ page }) => {
   await signIn(page, 'member');
   await page.goto('/quotes');
