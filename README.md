@@ -27,6 +27,29 @@ See [Existing Deployment](#existing-deployment) for reusing a database.
 The app listens at `http://127.0.0.1:9004` by default. For browser sign-in, configure
 the HTTPS ingress and OIDC redirect URI as described under [Existing Deployment](#existing-deployment).
 
+## Temporary Local Admin
+
+For browser administration before OIDC is ready, generate a random password and its hash:
+
+```sh
+password=$(openssl rand -hex 32)
+printf 'Save this local admin password: %s\n' "$password"
+printf 'LOCAL_ADMIN_PASSWORD_SHA256=%s\n' "$(printf '%s' "$password" | sha256sum | cut -d ' ' -f 1)"
+unset password
+```
+
+Save the password in your password manager and add the `LOCAL_ADMIN_PASSWORD_SHA256`
+line to the existing `.env`. Apply it with `docker compose up -d app`.
+
+Open NerdHub over HTTPS or connect through an SSH tunnel and open
+`http://localhost:9004` in a browser that supports secure cookies on localhost.
+For the default port and bind address, run
+`ssh -N -L 9004:127.0.0.1:9004 your-user@nerdhub-host` on your computer.
+Choose **Sign in** and enter the generated password. The local session opens the
+Admin screen. Completing the OIDC configuration disables local sign-in and
+invalidates local admin sessions. Removing the hash and recreating the app also
+revokes local access.
+
 ## Local Build
 
 Keep the four NerdHub checkouts side by side, with their usual repository names. With Docker Compose and Buildx installed, copy the values in `stack.env` into an untracked environment file, replace the sample values, then run:

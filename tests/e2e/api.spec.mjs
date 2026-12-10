@@ -116,6 +116,7 @@ test.describe('Every registered HTTP endpoint', () => {
     const challenge = await call('anon', 'GET', '/api/session/login', 302);
     expect(challenge.headers().location).toMatch(/^https:\/\/fixtures\/authorize\?/);
     await call('production', 'GET', '/api/session/login', 404);
+    await call('anon', 'POST', '/api/session/login', 404);
     await call('anon', 'POST', '/api/session/logout', 401);
     await call('member', 'POST', '/api/session/logout', 400, { csrf: false });
   });
