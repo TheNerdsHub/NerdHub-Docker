@@ -81,6 +81,7 @@ api_token=$(openssl rand -hex 32)
 ask discord_token 'Discord bot token: ' yes yes
 ask steam_key 'Steam Web API key for library imports (optional): ' no yes
 configure_oidc=no
+printf '%s\n' 'Without OIDC, everyone who can reach the app has full admin access.'
 if confirm 'Configure OIDC sign-in?'; then
     configure_oidc=yes
     ask oidc_authority 'OIDC authority URL: ' yes

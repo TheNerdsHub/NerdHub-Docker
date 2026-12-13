@@ -114,7 +114,14 @@ test.describe('Every registered HTTP endpoint', () => {
     expect(await get('anon', '/api/session')).toMatchObject({
       loginEnabled: true, csrfToken: null, user: null, communityLinks: { calendar: 'https://fixtures/calendar' },
     });
-    expect(await get('production', '/api/session')).toMatchObject({ loginEnabled: false, user: null });
+    const open = await get('production', '/api/session');
+    expect(open).toMatchObject({ loginEnabled: false, user: null, csrfToken: expect.any(String) });
+    actors.production.token = open.csrfToken;
+    await get('production', '/api/Quotes/page');
+    await get('production', '/api/Games/get-all-usernames');
+    const body = { steamId: '76561198000000019', username: 'New fixture player' };
+    await call('production', 'POST', '/api/Games/add-or-update-user-mapping', 400, { body, csrf: false });
+    await post('production', '/api/Games/add-or-update-user-mapping', body);
     expect((await get('member', '/api/session')).user.isAdmin).toBe(false);
     expect((await get('admin', '/api/session')).user.isAdmin).toBe(true);
     const challenge = await call('anon', 'GET', '/api/session/login', 302);
@@ -200,16 +207,14 @@ test.describe('Every registered HTTP endpoint', () => {
     const mapping = { steamId: '76561198000000019', username: 'New fixture player', discordId: '100000000000000019' };
     const mappingRoute = '/api/Games/add-or-update-user-mapping';
     await call('member', 'POST', '/api/Games/add-or-update-user-mapping', 403, { body: mapping });
-    await call('bot', 'POST', '/api/Games/add-or-update-user-mapping', 400, { body: { ...mapping, steamId: '123' } });
-    await post('bot', '/api/Games/add-or-update-user-mapping', mapping);
-    await call('bot', 'POST', '/api/Games/add-or-update-user-mapping', 409, { body: { ...mapping, discordId: firstDiscordId } });
+    await call('bot', 'POST', mappingRoute, 401, { body: mapping });
+    await call('admin', 'POST', mappingRoute, 400, { body: { ...mapping, steamId: '123' } });
     await post('admin', '/api/Games/add-or-update-user-mapping', { ...mapping, nickname: 'Admin updated' });
     expect(await get('bot', '/api/Games/get-all-usernames')).toContainEqual(expect.objectContaining({
       steamId: mapping.steamId, discordId: mapping.discordId, nickname: 'Admin updated',
     }));
 
     const otherSteam = { ...mapping, steamId: '76561198000000087' };
-    await call('bot', 'POST', mappingRoute, 409, { body: { ...otherSteam, discordId: firstDiscordId } });
     await call('admin', 'POST', mappingRoute, 409, { body: { ...otherSteam, discordId: firstDiscordId } });
     const originalLink = await post('bot', '/api/game-lookup/shared', {
       participants: [firstDiscordId, secondDiscordId], discordIds: true,
@@ -219,7 +224,7 @@ test.describe('Every registered HTTP endpoint', () => {
     const simultaneous = [otherSteam, { ...otherSteam, steamId: '76561198000000088' }];
     const discordId = '100000000000000087';
     const responses = await Promise.all(simultaneous.map(body =>
-      call('bot', 'POST', mappingRoute, [200, 409], { body: { ...body, discordId } })));
+      call('admin', 'POST', mappingRoute, [200, 409], { body: { ...body, discordId } })));
     expect(responses.map(response => response.status()).sort()).toEqual([200, 409]);
     const rejectedLink = simultaneous[responses.findIndex(response => response.status() === 409)];
     await post('admin', mappingRoute, { ...rejectedLink, discordId: '' });

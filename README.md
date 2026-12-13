@@ -27,34 +27,23 @@ See [Existing Deployment](#existing-deployment) for reusing a database.
 The app listens at `http://127.0.0.1:9004` by default. For browser sign-in, configure
 the HTTPS ingress and OIDC redirect URI as described under [Existing Deployment](#existing-deployment).
 
-## Temporary Local Admin
+## Browser access
 
-For browser administration before OIDC is ready, generate a random password and its hash:
+Leave the OIDC settings blank for a trusted private network. Anyone who can reach
+the app can read and delete quotes, edit account mappings, and start updates.
+Use **Admin → Identity Mapping** to associate each Steam ID with a Discord ID.
+The bot uses those mappings for shared games. Its API token is independent of OIDC.
 
-```sh
-password=$(openssl rand -hex 32)
-printf 'Save this local admin password: %s\n' "$password"
-printf 'LOCAL_ADMIN_PASSWORD_SHA256=%s\n' "$(printf '%s' "$password" | sha256sum | cut -d ' ' -f 1)"
-unset password
-```
+To require sign-in, set `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET`
+together. A partial configuration stops startup. With OIDC enabled, everyone can
+browse games, signed-in members can read quotes, and only the account matching
+`OIDC_ADMIN_SUBJECT` can administer the app. Leaving that subject blank grants
+no browser account admin access.
 
-Save the password in your password manager and add the `LOCAL_ADMIN_PASSWORD_SHA256`
-line to the existing `.env`. Apply it with `docker compose up -d app`.
-
-Open NerdHub over HTTPS or connect through an SSH tunnel and open
-`http://localhost:9004` in a browser that supports secure cookies on localhost.
-For the default port and bind address, run
-`ssh -N -L 9004:127.0.0.1:9004 your-user@nerdhub-host` on your computer.
-
-For a private LAN deployment, set `LOCAL_ADMIN_ALLOW_LAN_HTTP=true` in `.env`
-and recreate the app. Open `http://<private-ip>:9004` directly on the LAN. This
-sends the password and session cookie without HTTPS encryption. Remove the
-setting and local admin password hash before exposing the app to the internet.
-
-Choose **Sign in** and enter the generated password. The local session opens the
-Admin screen. Completing the OIDC configuration disables local sign-in and
-invalidates local admin sessions. Removing the hash and recreating the app also
-revokes local access.
+**Upgrading from password-based access** — The previous password and LAN HTTP
+settings are ignored. Remove them from your environment file. Configure OIDC before
+upgrading if you need restricted access. Re-register Discord commands in their
+original scope to remove the retired `/link-steam` command.
 
 ## Local Build
 
@@ -76,9 +65,9 @@ apply the remaining deployment settings below before starting Compose.
 2. Configure `BACKEND_MONGO_URI` with the existing database credentials and the hostname `mongo:27017`. Keep the password and Discord bot token in deployment secrets. Set `NERDHUB_API_TOKEN` to a new random secret used only between the app and bot.
 3. Set `APP_IMAGE` and `DISCORD_IMAGE` to the matching release tags. The unified app workflow builds from explicit backend and frontend refs in this repository's Actions tab. The Discord release must include support for `NERDHUB_API_TOKEN`.
 4. Point the HTTPS ingress at the app port. To enable Authentik, set `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `OIDC_ADMIN_SUBJECT` to the admin account's OIDC subject value. Register `https://your-nerdhub-host/signin-oidc` as the redirect URI. If the ingress terminates TLS, set `APP_TRUSTED_PROXY` to its source IP as seen by Kestrel and forward the public Host and HTTPS scheme.
-5. Validate and start Compose with `docker compose --env-file /path/to/nerdhub.env config --quiet` and `docker compose --env-file /path/to/nerdhub.env up -d --remove-orphans`. Verify library browsing, OIDC login, admin updates, quote capture, and bot commands. Avoid `down -v` when retaining the database and session keys.
+5. Validate and start Compose with `docker compose --env-file /path/to/nerdhub.env config --quiet` and `docker compose --env-file /path/to/nerdhub.env up -d --remove-orphans`. Verify library browsing, OIDC login if enabled, admin updates, quote capture, and bot commands. Avoid `down -v` when retaining the database and session keys.
 
-The public game library works without OIDC. Quote history requires sign-in, and browser writes require the configured admin account. The app persists its login encryption keys in `app-keys` and update jobs in MongoDB. The web UI uses Steam image URLs directly.
+The app persists its login encryption keys in `app-keys` and update jobs in MongoDB. The web UI uses Steam image URLs directly.
 
 Set any of the optional `COMMUNITY_*_URL` variables in `stack.env` to show those home-page links.
 

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { app, appVersion, restrictNetwork, signIn } from './support.mjs';
+import { app, appVersion, production, restrictNetwork, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
@@ -39,6 +39,21 @@ test('browse, page, search, and return to the same library results', async ({ pa
   await expect(discordRelease.getByText('Update available')).toBeVisible();
   await page.goto('/a-page-that-does-not-exist');
   await expect(page.getByRole('heading', { name: 'SYS_404' })).toBeVisible();
+});
+
+test('without OIDC the admin console and quote archive work without sign-in', async ({ page }) => {
+  // The production fixture is API-only. Serve the same web build against its open API.
+  await page.route('**/api/**', async route => {
+    const { pathname, search } = new URL(route.request().url());
+    const response = await route.fetch({ url: production + pathname + search });
+    await route.fulfill({ response });
+  });
+  await page.goto('/admin');
+  await expect(page.getByRole('heading', { name: 'Admin Console' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Sign in|Sign out/ })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Profile' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Quotes' }).click();
+  await expect(page.getByTitle('Delete quote').first()).toBeVisible();
 });
 
 test('real member sign-in unlocks quotes and profile and keeps the admin route restricted', async ({ page }) => {

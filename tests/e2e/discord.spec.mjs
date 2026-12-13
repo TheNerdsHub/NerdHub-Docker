@@ -46,18 +46,7 @@ test('game commands use the real API and report lookup and ownership results', a
   expect(embed(shared).description).toContain('Fixture Alpha');
 });
 
-test('linking, monitoring, quote capture, daily/random quotes, ping, and readiness commands', async () => {
-  const steamId = '76561198000000029';
-  const linked = embed(await runCommand('users/linkSteam', { steamid: steamId, username: 'FixtureBotUser' },
-    { user: { id: '100000000000000029' } }));
-  expect(linked.description).toContain(steamId);
-  const rejected = await runCommand('users/linkSteam', { steamid: steamId, username: 'FixtureBotUser' },
-    { user: { id: '100000000000000099' } });
-  expect(rejected[0]).toMatch(/already linked/);
-  const relink = await runCommand('users/linkSteam', { steamid: '76561198000000030', username: 'FixtureBotUser' },
-    { user: { id: '100000000000000029' } });
-  expect(relink[0]).toMatch(/Steam or Discord account is already linked/);
-
+test('monitoring, quote capture, daily/random quotes, ping, and readiness commands', async () => {
   const channel = {
     id: '200000000000000071', name: 'bot-fixture', type: 0,
     isTextBased: () => true, isDMBased: () => false,
