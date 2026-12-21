@@ -106,9 +106,11 @@ test('admin signs in, deletes a quote, and can follow a pricing update', async (
   await expect(quote).toHaveCount(0);
 
   await page.goto('/admin');
-  const pricing = page.getByRole('button', { name: 'Start Pricing' });
+  const pricing = page.getByRole('button', { name: 'Update prices' });
   await expect(pricing).toBeEnabled();
   await pricing.click();
   await expect(page.getByText('Partial', { exact: true })).toBeVisible({ timeout: 32_000 });
+  await expect(page.getByRole('button', { name: /Review failed App IDs/ })).toHaveCount(0);
+  await page.getByText('Full results').click();
   await expect(page.getByText(/"unavailableGamesCount": 1/)).toBeVisible();
 });

@@ -166,6 +166,8 @@ function steamLibrary(response, url) {
     '76561198000000001': [200, 206],
     '76561198000000002': [200, 201],
     '76561198000000004': [],
+    '76561198000000088': [780001, 780002],
+    '76561198000000089': [780003, 780004],
   }[steamId];
   const ids = input.appids_filter ?? [];
   observations.push({ kind: 'library', steamId, ids });

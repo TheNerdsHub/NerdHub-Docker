@@ -75,7 +75,7 @@ test('clipboard actions and edits to identity mappings work from the owner menu'
     await expect(page.getByPlaceholder('Steam ID *')).toHaveValue(firstSteamId);
     await expect(page.getByPlaceholder('Nickname (optional)')).toHaveValue(original.nickname);
     await page.getByPlaceholder('Nickname (optional)').fill('Edited fixture owner');
-    await page.getByRole('button', { name: 'Execute Override' }).click();
+    await page.getByRole('button', { name: 'Save mapping' }).click();
     await expect(page.getByRole('row').filter({ hasText: 'Edited fixture owner' })).toBeVisible();
     await page.goto('/games/200');
     await expect(page.getByRole('button', { name: 'Actions for Edited fixture owner' })).toBeVisible();
@@ -92,7 +92,8 @@ test('prerenders public shells and serves hashed assets with production cache he
     const response = await page.request.get(route);
     expect(response.status()).toBe(200);
     expect(response.headers()['cache-control']).toBe('no-cache');
-    expect(await response.text()).toContain(heading);
+    const title = (await response.text()).match(/<h1\b[^>]*>(.*?)<\/h1>/s)?.[1];
+    expect(title?.replace(/<[^>]+>/g, '')).toBe(heading);
   }
   const manifest = await page.request.get('/manifest.json');
   expect(manifest.ok()).toBe(true);

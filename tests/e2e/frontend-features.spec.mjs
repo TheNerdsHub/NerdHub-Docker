@@ -167,25 +167,25 @@ test('admin mapping, library selection and input validation work through the job
   await page.getByPlaceholder('Steam ID *').fill('76561198000000083');
   await page.getByPlaceholder('Username *').fill('BrowserMapper');
   await page.getByPlaceholder('Nickname (optional)').fill('Browser Mapped User');
-  await page.getByRole('button', { name: 'Execute Override' }).click();
+  await page.getByRole('button', { name: 'Save mapping' }).click();
   await expect(page.getByText('Browser Mapped User')).toBeVisible();
   await expect(page.getByPlaceholder('Steam ID *')).toHaveValue('');
   await page.getByRole('button', { name: 'Select All' }).click();
-  await page.getByRole('button', { name: /Populate \d+ Agents into sync/ }).click();
+  await page.getByRole('button', { name: /Use \d+ selected users for sync/ }).click();
   const steam = page.getByPlaceholder('Steam IDs (comma separated)');
   await expect(steam).toHaveValue(new RegExp(firstSteamId));
   await page.getByRole('button', { name: 'Clear All' }).click();
-  await expect(page.getByRole('button', { name: /Populate \d+ Agents into sync/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Use \d+ selected users for sync/ })).toHaveCount(0);
 
   await steam.fill(firstSteamId);
   const apps = page.getByPlaceholder('App IDs to update (optional, comma separated)');
   await apps.fill('200oops');
-  await page.getByRole('button', { name: 'Start Sync' }).click();
+  await page.getByRole('button', { name: 'Sync libraries' }).click();
   await expect(page.getByText(/App IDs must be positive whole numbers/)).toBeVisible();
   await apps.fill('200');
   const queued = page.waitForResponse(response =>
     response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/update-jobs');
-  await page.getByRole('button', { name: 'Start Sync' }).click();
+  await page.getByRole('button', { name: 'Sync libraries' }).click();
   const receipt = await queued;
   expect(receipt.status()).toBe(202);
   expect(receipt.request().postDataJSON()).toMatchObject({
@@ -201,7 +201,7 @@ test('admin sees expired jobs, submits a scoped refresh, and sees a bulk refresh
   await page.evaluate(() => localStorage.setItem('nerdhub-update-Manifests', JSON.stringify('expired-operation')));
   await page.goto('/admin');
   await expect(page.getByText('This update record has expired.')).toBeVisible();
-  const manifests = page.getByRole('button', { name: 'Start Manifests' });
+  const manifests = page.getByRole('button', { name: 'Refresh all game details' });
   await expect(manifests).toBeEnabled();
   await page.route('**/api/update-jobs', async route => {
     expect(route.request().postDataJSON()).toMatchObject({ kind: 'metadata', appIds: [] });
@@ -218,4 +218,34 @@ test('admin sees expired jobs, submits a scoped refresh, and sees a bulk refresh
   expect(receipt.status()).toBe(202);
   expect(receipt.request().postDataJSON()).toMatchObject({ kind: 'metadata', appIds: [200] });
   await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 30_000 });
+});
+
+test('admins can exclude individual failed games before blacklisting', async ({ page }) => {
+  await signIn(page, 'admin');
+  await page.goto('/admin');
+  await page.getByPlaceholder('Steam IDs (comma separated)').fill('76561198000000089');
+  const sync = page.getByRole('button', { name: 'Sync libraries' });
+  await sync.click();
+  await page.getByRole('button', { name: 'Review failed App IDs (2)' }).click({ timeout: 30000 });
+  await page.getByRole('checkbox', { name: '780004' }).uncheck();
+  await page.getByRole('button', { name: 'Add 1 to blacklist' }).click();
+  await expect(page.getByText(/Added 1 to the blacklist/)).toBeVisible();
+  await sync.click();
+  await page.getByRole('button', { name: 'Review failed App IDs (1)' }).click({ timeout: 30000 });
+  await expect(page.getByRole('checkbox', { name: '780004' })).toBeChecked();
+  await page.getByRole('searchbox', { name: 'Search blacklist by App ID' }).fill('780003');
+  await expect(page.getByRole('link', { name: 'Steam for App ID 780003' }))
+    .toHaveAttribute('href', 'https://store.steampowered.com/app/780003/');
+  await expect(page.getByRole('link', { name: 'SteamDB for App ID 780003' }))
+    .toHaveAttribute('href', 'https://steamdb.info/app/780003/');
+  const remove = page.getByRole('button', { name: 'Remove App ID 780003 from blacklist' });
+  page.once('dialog', dialog => dialog.dismiss());
+  await remove.click();
+  await expect(remove).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await remove.click();
+  await expect(page.getByText('App ID 780003 is no longer blacklisted.')).toBeVisible();
+  await expect(remove).toHaveCount(0);
+  await sync.click();
+  await expect(page.getByRole('button', { name: 'Review failed App IDs (2)' })).toBeVisible({ timeout: 30000 });
 });

@@ -333,6 +333,7 @@ test.describe('Every registered HTTP endpoint', () => {
 
     const { operationId: prices } = await post('admin', '/api/Games/start-price-update');
     const result = await finishJob(prices);
+    await call('admin', 'POST', jobStatus + '/blacklist', 409, { path: { operationId: prices }, body: [204] });
     expect(result).toMatchObject({ phase: 'Partial', result: {
       freeGamesCount: 1, unavailableGamesCount: 1, failedGamesCount: 1, failedAppIds: [204],
     } });
@@ -350,6 +351,35 @@ test.describe('Every registered HTTP endpoint', () => {
     expect(trace).toContainEqual({ kind: 'library', steamId: firstSteamId, ids: [206] });
     expect(trace).toContainEqual(expect.objectContaining({ kind: 'price', country: 'us' }));
     expect(trace.every(entry => entry.kind === 'library' || entry.country === 'us')).toBe(true);
+  });
+
+  test('only failed details from a completed library sync can be blacklisted', async () => {
+    const queue = () => post('admin', '/api/update-jobs', { kind: 'libraries', steamIds: ['76561198000000088'] }, 202);
+    const { operationId } = await queue();
+    const { result } = await finishJob(operationId);
+    expect(result.failedToFetchGameDetails.sort()).toEqual([780001, 780002]);
+    const route = jobStatus + '/blacklist';
+    const options = { path: { operationId }, body: [780001, 780002, 780001] };
+    await call('member', 'POST', route, 403, options);
+    await call('admin', 'POST', route, 400, { ...options, csrf: false });
+    await call('admin', 'POST', route, 400, { ...options, body: [780001, 200] });
+    expect(await (await call('admin', 'POST', route, 200, options)).json()).toEqual({ added: 2, alreadyListed: 0 });
+    expect(await (await call('admin', 'POST', route, 200, options)).json()).toEqual({ added: 0, alreadyListed: 2 });
+    const next = await finishJob((await queue()).operationId);
+    expect(next.result.skippedDueToBlacklist.sort()).toEqual([780001, 780002]);
+    const list = '/api/Games/blacklist';
+    const remove = list + '/{appId}';
+    const path = { appId: 780001 };
+    await call('member', 'GET', list, 403);
+    await call('member', 'DELETE', remove, 403, { path });
+    await call('admin', 'DELETE', remove, 400, { path, csrf: false });
+    expect(await get('admin', list)).toEqual(expect.arrayContaining([780001, 780002]));
+    await call('admin', 'DELETE', remove, 204, { path });
+    await call('admin', 'DELETE', remove, 204, { path });
+    expect(await get('admin', list)).not.toContain(780001);
+    const retry = await finishJob((await queue()).operationId);
+    expect(retry.result.failedToFetchGameDetails).toEqual([780001]);
+    expect(retry.result.skippedDueToBlacklist).toEqual([780002]);
   });
 
   test('logout removes the authenticated session', async () => {
