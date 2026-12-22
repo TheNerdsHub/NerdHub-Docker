@@ -72,10 +72,10 @@ test('clipboard actions and edits to identity mappings work from the owner menu'
     await page.goto('/admin');
     await page.getByRole('button', { name: 'Actions for First fixture player' }).click();
     await page.getByRole('menuitem', { name: 'Edit Mapping' }).click();
-    await expect(page.getByPlaceholder('Steam ID *')).toHaveValue(firstSteamId);
-    await expect(page.getByPlaceholder('Nickname (optional)')).toHaveValue(original.nickname);
-    await page.getByPlaceholder('Nickname (optional)').fill('Edited fixture owner');
-    await page.getByRole('button', { name: 'Save mapping' }).click();
+    await expect(page.getByLabel('Steam ID', { exact: true })).toHaveValue(firstSteamId);
+    await expect(page.getByLabel('Nickname (optional)', { exact: true })).toHaveValue(original.nickname);
+    await page.getByLabel('Nickname (optional)', { exact: true }).fill('Edited fixture owner');
+    await page.getByRole('button', { name: 'Save account' }).click();
     await expect(page.getByRole('row').filter({ hasText: 'Edited fixture owner' })).toBeVisible();
     await page.goto('/games/200');
     await expect(page.getByRole('button', { name: 'Actions for Edited fixture owner' })).toBeVisible();

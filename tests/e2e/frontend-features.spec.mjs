@@ -115,7 +115,7 @@ test('game details show requirements, storefront links and expandable playtime, 
     await expect(page.getByRole('link', { name, exact: true })).toHaveAttribute('href', href);
   }
   await page.getByRole('button', { name: /^First fixture player/ }).click();
-  await expect(page.getByRole('heading', { name: 'Platform Breakdown:' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Platform breakdown' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Start metadata/ })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Actions for First fixture player' }).click();
@@ -226,28 +226,28 @@ test('admin mapping, library selection and input validation work through the job
   await signIn(page, 'admin');
   await page.goto('/admin');
   await expect(page.getByRole('row').filter({ hasText: 'FirstPlayer' })).toBeVisible();
-  await page.getByPlaceholder('Steam ID *').fill('76561198000000083');
-  await page.getByPlaceholder('Username *').fill('BrowserMapper');
-  await page.getByPlaceholder('Nickname (optional)').fill('Browser Mapped User');
-  await page.getByRole('button', { name: 'Save mapping' }).click();
+  await page.getByLabel('Steam ID', { exact: true }).fill('76561198000000083');
+  await page.getByLabel('Username', { exact: true }).fill('BrowserMapper');
+  await page.getByLabel('Nickname (optional)', { exact: true }).fill('Browser Mapped User');
+  await page.getByRole('button', { name: 'Save account' }).click();
   await expect(page.getByRole('cell', { name: 'Browser Mapped User', exact: true })).toBeVisible();
-  await expect(page.getByPlaceholder('Steam ID *')).toHaveValue('');
+  await expect(page.getByLabel('Steam ID', { exact: true })).toHaveValue('');
   await page.getByRole('button', { name: 'Select All' }).click();
-  await page.getByRole('button', { name: /Use \d+ selected users for sync/ }).click();
-  const steam = page.getByPlaceholder('Steam IDs (comma separated)');
+  await page.getByRole('button', { name: /Use \d+ selected accounts? for library update/ }).click();
+  const steam = page.getByLabel('Steam IDs (comma separated)', { exact: true });
   await expect(steam).toHaveValue(new RegExp(firstSteamId));
   await page.getByRole('button', { name: 'Clear All' }).click();
-  await expect(page.getByRole('button', { name: /Use \d+ selected users for sync/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Use \d+ selected accounts? for library update/ })).toHaveCount(0);
 
   await steam.fill(firstSteamId);
-  const apps = page.getByPlaceholder('App IDs to update (optional, comma separated)');
+  const apps = page.getByLabel('App IDs (optional, comma separated)', { exact: true });
   await apps.fill('200oops');
-  await page.getByRole('button', { name: 'Sync libraries' }).click();
+  await page.getByRole('button', { name: 'Update libraries' }).click();
   await expect(page.getByText(/App IDs must be positive whole numbers/)).toBeVisible();
   await apps.fill('200');
   const queued = page.waitForResponse(response =>
     response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/update-jobs');
-  await page.getByRole('button', { name: 'Sync libraries' }).click();
+  await page.getByRole('button', { name: 'Update libraries' }).click();
   const receipt = await queued;
   expect(receipt.status()).toBe(202);
   expect(receipt.request().postDataJSON()).toMatchObject({
@@ -285,8 +285,8 @@ test('admin sees expired jobs, submits a scoped refresh, and sees a bulk refresh
 test('admins can exclude individual failed games before blacklisting', async ({ page }) => {
   await signIn(page, 'admin');
   await page.goto('/admin');
-  await page.getByPlaceholder('Steam IDs (comma separated)').fill('76561198000000089');
-  const sync = page.getByRole('button', { name: 'Sync libraries' });
+  await page.getByLabel('Steam IDs (comma separated)', { exact: true }).fill('76561198000000089');
+  const sync = page.getByRole('button', { name: 'Update libraries' });
   await sync.click();
   await page.getByRole('button', { name: 'Review failed App IDs (2)' }).click({ timeout: 30000 });
   await page.getByRole('checkbox', { name: '780004' }).uncheck();

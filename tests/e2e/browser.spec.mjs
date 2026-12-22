@@ -38,7 +38,7 @@ test('browse, page, search, and return to the same library results', async ({ pa
   await expect(discordRelease.getByText('v2024.02.01.000000')).toBeVisible();
   await expect(discordRelease.getByText('Update available')).toBeVisible();
   await page.goto('/a-page-that-does-not-exist');
-  await expect(page.getByRole('heading', { name: 'SYS_404' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
 });
 
 test('without OIDC the admin console and quote archive work without sign-in', async ({ page }) => {
@@ -49,7 +49,7 @@ test('without OIDC the admin console and quote archive work without sign-in', as
     await route.fulfill({ response });
   });
   await page.goto('/admin');
-  await expect(page.getByRole('heading', { name: 'Admin Console' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Admin Dashboard' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Sign in|Sign out/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Profile' })).toHaveCount(0);
   await page.getByRole('link', { name: 'Quotes' }).click();
@@ -69,7 +69,7 @@ test('real member sign-in unlocks quotes and profile and keeps the admin route r
   await expect(page.getByText('member@example.test')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Timeline' })).toHaveCount(0);
   await page.goto('/timeline');
-  await expect(page.getByRole('heading', { name: 'SYS_404' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await page.goto('/quotes');
   await expect(page.getByPlaceholder('Search quotes...').filter({ visible: true })).toBeVisible();
   await expect(page.getByTitle('Delete quote')).toHaveCount(0);
@@ -113,7 +113,7 @@ test('admin signs in, deletes a quote, and can follow a pricing update', async (
     });
     expect(sync.ok()).toBe(true);
   }
-  const pricing = page.getByRole('button', { name: 'Update prices' });
+  const pricing = page.getByRole('button', { name: 'Update game prices' });
   await expect(pricing).toBeEnabled();
   await pricing.click();
   await expect(page.getByText('Partial', { exact: true })).toBeVisible({ timeout: 32_000 });

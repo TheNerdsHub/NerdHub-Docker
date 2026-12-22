@@ -13,6 +13,9 @@ services:
       BACKEND_STEAM_API_KEY: ${BACKEND_STEAM_API_KEY:-}
       Steam__StoreCountry: ${STEAM_STORE_COUNTRY:-us}
       Steam__StoreCurrency: ${STEAM_STORE_CURRENCY:-USD}
+      Igdb__ClientId: ${IGDB_CLIENT_ID:-}
+      Igdb__ClientSecret: ${IGDB_CLIENT_SECRET:-}
+      ImageProxy__Url: ${IMGPROXY_URL-/images}
       Auth__Authority: ${OIDC_AUTHORITY:-}
       Auth__ClientId: ${OIDC_CLIENT_ID:-}
       Auth__ClientSecret: ${OIDC_CLIENT_SECRET:-}
@@ -39,6 +42,17 @@ services:
       DISCORD_VERSION_PORT: "8081"
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:?Set the Discord bot token}
       NERDHUB_API_TOKEN: ${NERDHUB_API_TOKEN:?Set a shared app and Discord API token}
+
+  imgproxy:
+    image: ${IMGPROXY_IMAGE:-ghcr.io/imgproxy/imgproxy:latest}
+    restart: unless-stopped
+    environment:
+      IMGPROXY_ALLOWED_SOURCES: https://*.steamstatic.com/,https://steamcdn-a.akamaihd.net/,https://images.igdb.com/igdb/image/upload/
+      IMGPROXY_ALLOWED_PROCESSING_OPTIONS: format
+      IMGPROXY_ALLOW_PRIVATE_SOURCE_ADDRESSES: "false"
+      IMGPROXY_MAX_REDIRECTS: "0"
+      IMGPROXY_MAX_SRC_FILE_SIZE: "8388608"
+      IMGPROXY_FORMAT_QUALITY: avif=65
 
   mongo:
     image: ${MONGO_IMAGE:-mongo:latest}
