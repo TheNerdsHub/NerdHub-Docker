@@ -16,6 +16,8 @@ test('an admin adds an emulated game and can open it from the default library', 
   await form.getByRole('button', { name: 'Add owner' }).click();
   await form.getByRole('textbox', { name: 'Owner name', exact: true }).fill('Local fixture player');
   await form.getByLabel('Playtime in minutes').fill('75');
+  expect(await form.evaluate(group =>
+    group.scrollHeight <= group.clientHeight + 1 && group.scrollWidth <= group.clientWidth + 1)).toBe(true);
   const saved = page.waitForResponse(response => response.url().endsWith('/api/Games/manual') && response.request().method() === 'POST');
   await form.getByRole('button', { name: 'Add to library' }).click();
   const response = await saved;
