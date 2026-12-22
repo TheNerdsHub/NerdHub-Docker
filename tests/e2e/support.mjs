@@ -46,6 +46,8 @@ export async function signIn(page, role) {
   await expect(page.getByRole('heading', { name: 'Fixture sign-in' })).toBeVisible();
   await page.getByRole('button', { name: `Sign in as ${role}` }).click();
   await expect(page).toHaveURL(`${app}/`);
+  // Let the layout establish the antiforgery cookie before requesting a token for API calls.
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   const session = await page.request.get('/api/session');
   await expect(session).toBeOK();
   const profile = await session.json();
