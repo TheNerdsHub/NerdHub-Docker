@@ -135,7 +135,7 @@ test('game details show requirements, storefront links and expandable playtime, 
   await expect(page.locator('main a[href="/games/201"]')).toBeVisible();
 
   await page.goto('/games/999');
-  await expect(page.getByRole('heading', { name: 'Data Not Found' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Game not found' })).toBeVisible();
   await page.getByRole('link', { name: 'Abort & Return' }).click();
   await expect(page).toHaveURL(`${app}/games`);
 });

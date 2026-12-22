@@ -583,6 +583,13 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('admin', 'POST', '/api/Games/by-id/{id}/party-play', 400, {
       path: { id: game.id }, body: { partyPlay: { minPlayers: 9, maxPlayers: 4, singleCopy: false } },
     });
+    const metadata = '/api/Games/metadata';
+    await call('member', 'GET', metadata + '/unlinked', 403);
+    expect(await get('admin', metadata + '/unlinked')).toMatchObject({ items: expect.any(Array), igdbEnabled: false });
+    await call('admin', 'GET', metadata + '/igdb', 503, { params: { title: 'Fixture game' } });
+    await call('admin', 'POST', metadata + '/by-id/{id}/igdb', 503, {
+      path: { id: game.id }, body: { igdbId: 42 },
+    });
   });
 
   test('logout removes the authenticated session', async () => {
