@@ -23,6 +23,7 @@ games.games.insertMany([
     priceOverview: price(1999, '$19.99', 20), genres: [{ description: 'Action' }],
     categories: [{ description: 'Multi-player' }], platforms: { windows: true, linux: true },
     metacritic: { score: 94 }, ownedBy: { steamId: [first, second] },
+    partyPlay: { minPlayers: 2, maxPlayers: 4, singleCopy: false },
     PlaytimeByUser: { [first]: { playtime_forever: 120, rtime_last_played: NumberLong('1712145600'),
       playtime_linux_forever: 45 } } },
   { appid: 201, name: 'Fixture Alpine', genres: [{ description: 'Adventure' }],

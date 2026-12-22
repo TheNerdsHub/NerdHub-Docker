@@ -309,10 +309,12 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('bot', 'GET', '/api/game-lookup/random', 404, { params: { genre: 'unrecognized' } });
 
     const unlinked = '100000000000000089';
-    const shared = await post('bot', '/api/game-lookup/shared', {
-      participants: [firstDiscordId, firstDiscordId, secondDiscordId, unlinked], discordIds: true, limit: 1,
+    const roster = { participants: [firstDiscordId, firstDiscordId, secondDiscordId, unlinked], discordIds: true, limit: 1 };
+    expect(await post('bot', '/api/game-lookup/shared', roster)).toMatchObject({
+      partySize: 3, targetSize: 3, total: 0, unresolved: [unlinked],
     });
-    expect(shared).toMatchObject({ total: 1, unresolved: [unlinked], games: [{ appid: 200 }] });
+    const shared = await post('bot', '/api/game-lookup/shared', { ...roster, partySize: 2 });
+    expect(shared).toMatchObject({ partySize: 3, targetSize: 2, total: 1, unresolved: [unlinked], games: [{ appid: 200 }] });
     expect(shared.users).toHaveLength(2);
     expect((await post('bot', '/api/game-lookup/shared', { participants: ['FirstPlayer', 'SecondPlayer'] })).total).toBe(1);
     await call('member', 'POST', '/api/game-lookup/shared', 403, { body: { participants: [] } });

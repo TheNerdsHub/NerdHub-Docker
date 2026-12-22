@@ -41,8 +41,11 @@ test('game commands use the real API and report lookup and ownership results', a
   expect(random.title).toContain('Fixture Alpha');
   expect(await runCommand('games/randomGame', { genre: 'unknown' })).toEqual(['No games found with the specified filters.']);
 
-  const shared = await runCommand('games/sharedGame', { users: `${firstSteamId},${secondSteamId},missing-user` });
+  const shared = await runCommand('games/sharedGame', {
+    users: `${firstSteamId},${secondSteamId},missing-user`, party_size: 2,
+  });
   expect(shared[0].content).toContain('missing-user');
+  expect(embed(shared).description).toContain('2 players (from 3 available)');
   expect(embed(shared).description).toContain('Fixture Alpha');
 });
 
