@@ -170,32 +170,86 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('anon', 'GET', detail, 404, { path });
   });
 
-  test('Playnite imports merge ownership by library game ID', async () => {
+  test('Playnite imports replace per-owner time and hold fuzzy matches for review', async () => {
     const route = '/api/Games/playnite';
     const detail = '/api/Games/by-id/{id}';
     const name = 'Playnite import fixture';
-    const file = {
+    const file = (rows) => ({
       name: 'library.csv',
       mimeType: 'text/csv',
-      buffer: Buffer.from(`Name,Sources,Game Id,Platforms\n${name},GOG,nerdhub-e2e-1,Windows\n`),
-    };
-    const multipart = { file, steamId: firstSteamId };
+      buffer: Buffer.from(`Name,Sources,Game Id,Platforms,Time Played\n${rows.join('\n')}\n`),
+    });
+    const row = seconds => `${name},GOG,nerdhub-e2e-1,Windows,${seconds}`;
+    const multipart = { file: file([row(5400)]), steamId: firstSteamId };
     await call('member', 'POST', route, 403, { multipart });
     const imported = await call('admin', 'POST', route, 200, { multipart });
-    const catalog = () => get('anon', '/api/catalog', { params: { search: name } });
+    const catalog = () => get('anon', '/api/catalog', { params: { search: 'Playnite import' } });
     const [game] = (await catalog()).items;
     expect(game).toBeDefined();
     const path = { id: game.id };
     try {
-      expect(await imported.json()).toEqual({ imported: 1, skipped: 0 });
+      expect(await imported.json()).toMatchObject({ imported: 1, skipped: 0, reviewCount: 0 });
       expect(game).toMatchObject({ appid: null, librarySource: 'GOG', platformName: 'Windows' });
-      await call('admin', 'POST', route, 200, { multipart: { file, steamId: secondSteamId } });
+      expect((await get('anon', detail, { path })).totalPlaytimeMinutes).toBe(90);
+      await call('admin', 'POST', route, 200, { multipart });
+      expect((await get('anon', detail, { path })).totalPlaytimeMinutes).toBe(90);
+      await call('admin', 'POST', route, 200, { multipart: { file: file([row(3600)]), steamId: firstSteamId } });
+      await call('admin', 'POST', route, 200, { multipart: { file: file([row(1800)]), steamId: secondSteamId } });
       expect((await catalog()).items.map(item => item.id)).toEqual([game.id]);
-      expect((await get('anon', detail, { path })).ownedBy.steamId).toEqual(
-        expect.arrayContaining([firstSteamId, secondSteamId]),
-      );
+      expect(await get('anon', detail, { path })).toMatchObject({
+        totalPlaytimeMinutes: 90,
+        playtimeByUser: {
+          [firstSteamId]: { playtime_forever: 60 },
+          [secondSteamId]: { playtime_forever: 30 },
+        },
+      });
+
+      const fuzzy = { file: file(['Playnite import fixtur,Epic,nerdhub-e2e-2,Windows,600']), steamId: firstSteamId };
+      const review = await call('admin', 'POST', route, 200, { multipart: fuzzy });
+      expect(await review.json()).toMatchObject({
+        imported: 0, skipped: 1, reviewCount: 1,
+        potentialDuplicates: [{ row: 1, matches: [{ id: game.id, name }] }],
+      });
+      expect((await catalog()).items).toHaveLength(1);
+      const approved = await call('admin', 'POST', route, 200, { multipart: { ...fuzzy, keepSeparate: '1' } });
+      expect(await approved.json()).toMatchObject({ imported: 1, reviewCount: 0 });
+      const other = (await catalog()).items.find(item => item.id !== game.id);
+      expect(other).toBeDefined();
+      await call('admin', 'DELETE', detail, 204, { path: { id: other.id } });
     } finally {
       await call('admin', 'DELETE', detail, 204, { path });
+    }
+  });
+
+  test('Steam playtime replaces Playnite fallback, and blacklisted rows stay skipped', async () => {
+    const route = '/api/Games/playnite';
+    const upload = seconds => call('admin', 'POST', route, 200, {
+      multipart: {
+        steamId: firstSteamId,
+        file: {
+          name: 'steam.csv',
+          mimeType: 'text/csv',
+          buffer: Buffer.from(`Name,Sources,Game Id,Time Played\nUnrefreshed Steam Game,Steam,206,${seconds}\nFixture Blocklisted,Steam,205,100000\n`),
+        },
+      },
+    });
+    const game = () => get('anon', '/api/Games/{appid}', { path: { appid: 206 } });
+    expect(await (await upload(5400)).json()).toMatchObject({ imported: 1, skipped: 1 });
+    const before = await game();
+    try {
+      expect(before.playtimeByUser[firstSteamId].playtime_forever).toBe(90);
+      const job = await post('admin', '/api/update-jobs', {
+        kind: 'libraries', steamIds: [firstSteamId], appIds: [206],
+      }, 202);
+      await finishJob(job.operationId);
+      expect(await game()).toMatchObject({
+        id: before.id, name: 'Fixture Imported',
+        playtimeByUser: { [firstSteamId]: { playtime_forever: 125 } },
+      });
+      await upload(9000);
+      expect((await game()).playtimeByUser[firstSteamId].playtime_forever).toBe(125);
+    } finally {
+      await call('admin', 'DELETE', '/api/Games/{appid}', 204, { path: { appid: 206 } });
     }
   });
 

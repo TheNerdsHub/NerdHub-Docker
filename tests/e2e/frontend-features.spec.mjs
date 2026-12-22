@@ -35,6 +35,35 @@ test('an admin adds an emulated game and can open it from the default library', 
   }
 });
 
+test('Playnite duplicate review requires selecting a separate game', async ({ page }) => {
+  const token = await signIn(page, 'admin');
+  await page.goto('/admin');
+  await page.getByLabel('Library owner').selectOption(firstSteamId);
+  await page.getByLabel('Library CSV').setInputFiles({
+    name: 'playnite.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('Name,Sources,Game Id,Time Played\nBrowser Playnite Fixture,GOG,browser-playnite-1,3600\nBrowser Playnite Fixtur,Epic,browser-playnite-2,600\n'),
+  });
+  await page.getByRole('button', { name: 'Import library', exact: true }).click();
+  const catalog = async () => (await (await page.request.get('/api/catalog?search=Browser+Playnite')).json()).items;
+  try {
+    const review = page.getByRole('group', { name: 'Possible duplicates (1)' });
+    await expect(review).toBeVisible();
+    expect(await catalog()).toHaveLength(1);
+    const confirm = page.getByRole('button', { name: 'Import checked games separately' });
+    await expect(confirm).toBeDisabled();
+    await review.getByRole('checkbox', { name: /Browser Playnite Fixtur/ }).check();
+    await confirm.click();
+    await expect(review).toHaveCount(0);
+    expect(await catalog()).toHaveLength(2);
+  } finally {
+    for (const game of await catalog()) {
+      const removed = await page.request.delete(`/api/Games/by-id/${game.id}`, { headers: { 'X-CSRF-TOKEN': token } });
+      expect(removed.status()).toBe(204);
+    }
+  }
+});
+
 test('mobile navigation opens the filter sheet, restores filters, and toggles theme', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
