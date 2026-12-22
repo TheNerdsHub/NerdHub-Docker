@@ -110,6 +110,7 @@ ask port_input "App host port [$app_port]: "
 app_bind=${bind_input:-$app_bind}
 app_port=${port_input:-$app_port}
 [[ $app_port =~ ^[1-9][0-9]{0,4}$ && $app_port -le 65535 ]] || fail "Invalid host port."
+ask public_url 'NerdHub browser URL for Discord bracket links (optional, e.g. https://hub.example.org): '
 
 env_file=$(mktemp .env.setup.XXXXXX)
 trap 'rm -f -- "$env_file"' EXIT
@@ -124,6 +125,7 @@ trap 'rm -f -- "$env_file"' EXIT
     write_env BACKEND_MONGO_URI "$mongo_uri"
     write_env NERDHUB_API_TOKEN "$api_token"
     write_env DISCORD_BOT_TOKEN "$discord_token"
+    write_env NERDHUB_PUBLIC_URL "$public_url"
     write_env BACKEND_STEAM_API_KEY "$steam_key"
     if [[ $configure_oidc == yes ]]; then
         write_env OIDC_AUTHORITY "$oidc_authority"

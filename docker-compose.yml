@@ -35,6 +35,7 @@ services:
       - app
     environment:
       API_URL_INTERNAL: http://app:8080
+      NERDHUB_PUBLIC_URL: ${NERDHUB_PUBLIC_URL:-}
       DISCORD_VERSION_PORT: "8081"
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:?Set the Discord bot token}
       NERDHUB_API_TOKEN: ${NERDHUB_API_TOKEN:?Set a shared app and Discord API token}

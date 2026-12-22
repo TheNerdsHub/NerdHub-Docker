@@ -86,6 +86,8 @@ The app persists its login encryption keys in `app-keys` and update jobs in Mong
 
 Set any of the optional `COMMUNITY_*_URL` variables in `stack.env` to show those home-page links.
 
+Set `NERDHUB_PUBLIC_URL` in your Compose environment to the address members use to open NerdHub (for example `https://hub.example.org`). The Discord bot uses it to link `/bracket status` embeds to the full bracket.
+
 ## Steam Store Prices
 
 The app uses one Steam Store region for both metadata and bulk price requests. Set
