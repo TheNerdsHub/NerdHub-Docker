@@ -528,12 +528,6 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('admin', 'DELETE', route, 404, { path });
   });
 
-  test('logout removes the authenticated session', async () => {
-    await call('member', 'POST', '/api/session/logout', 200);
-    expect(await get('member', '/api/session')).toMatchObject({ user: null, csrfToken: null });
-    await call('member', 'GET', '/api/Quotes', 401);
-  });
-
   test('scheduled tasks can be managed by admins', async () => {
     const route = '/api/scheduled-tasks';
     const task = {
@@ -589,6 +583,12 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('admin', 'POST', '/api/Games/by-id/{id}/party-play', 400, {
       path: { id: game.id }, body: { partyPlay: { minPlayers: 9, maxPlayers: 4, singleCopy: false } },
     });
+  });
+
+  test('logout removes the authenticated session', async () => {
+    await call('member', 'POST', '/api/session/logout', 200);
+    expect(await get('member', '/api/session')).toMatchObject({ user: null, csrfToken: null });
+    await call('member', 'GET', '/api/Quotes', 401);
   });
 
   test('all live OpenAPI operations have an HTTP assertion', () => {
