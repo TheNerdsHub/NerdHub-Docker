@@ -532,6 +532,63 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('member', 'GET', '/api/Quotes', 401);
   });
 
+  test('scheduled tasks can be managed by admins', async () => {
+    const route = '/api/scheduled-tasks';
+    const task = {
+      task: { kind: 'prices' }, frequency: 'hours', intervalHours: 12, timeZoneId: 'UTC',
+      localRunAt: new Date(Date.now() + 86400000).toISOString().slice(0, 16),
+    };
+    await call('member', 'GET', route, 403);
+    const created = await post('admin', route, task, 201);
+    const path = { id: created.id };
+    expect(await get('admin', route)).toContainEqual(expect.objectContaining({ id: created.id, enabled: true }));
+    try {
+      const edited = await call('admin', 'PUT', route + '/{id}', 200, {
+        path, body: { ...task, intervalHours: 8 },
+      });
+      expect(await edited.json()).toMatchObject({ intervalHours: 8 });
+      const disabled = await call('admin', 'POST', route + '/{id}/enabled', 200, { path, body: { enabled: false } });
+      expect(await disabled.json()).toMatchObject({ enabled: false });
+    } finally {
+      await call('admin', 'DELETE', route + '/{id}', 204, { path });
+    }
+  });
+
+  test('members can submit bracket picks and admins can record results', async () => {
+    const route = '/api/brackets';
+    const input = { name: 'Fixture tournament', size: 2, teams: ['First', 'Second'], rounds: ['Final'] };
+    await call('member', 'POST', route, 403, { body: input });
+    const bracket = await post('admin', route, input, 201);
+    const path = { id: bracket.id };
+    expect(await get('member', route)).toContainEqual(expect.objectContaining({ id: bracket.id }));
+    expect(await get('member', route + '/{id}', { path })).toMatchObject({ revision: 0 });
+    const picks = route + '/{id}/picks';
+    expect(await get('member', picks, { path })).toMatchObject({ revision: 0 });
+    const picked = await call('member', 'PUT', picks, 200, { path, body: { match: 1, revision: 0, winner: 'Second' } });
+    expect(await picked.json()).toMatchObject({ revision: 1 });
+    const winner = route + '/{id}/winner';
+    await call('admin', 'PUT', winner, 200, { path, body: { match: 1, revision: 0, winner: 'First' } });
+    expect(await get('member', route)).toContainEqual(expect.objectContaining({ id: bracket.id, champion: 'First' }));
+  });
+
+  test('Steam social reads and catalog management observe their API contracts', async () => {
+    await call('anon', 'GET', '/api/steam/wishlists', 401);
+    expect(await get('member', '/api/steam/wishlists')).toMatchObject({ accounts: expect.any(Array) });
+    const path = { appId: 987654321 };
+    await call('anon', 'GET', '/api/steam/games/{appId}/achievements', 404, { path });
+    await call('member', 'GET', '/api/steam/games/{appId}/achievement-progress', 404, { path });
+    const suggestions = '/api/Games/merge-suggestions';
+    await call('member', 'GET', suggestions, 403);
+    expect(await get('admin', suggestions)).toMatchObject({ items: expect.any(Array) });
+    const invalidPair = { sourceId: 'bad-id', targetId: 'bad-id' };
+    await call('admin', 'POST', suggestions + '/dismiss', 400, { body: invalidPair });
+    await call('admin', 'POST', '/api/Games/merge', 400, { body: invalidPair });
+    const game = (await get('anon', '/api/catalog', { params: { search: '200' } })).items[0];
+    await call('admin', 'POST', '/api/Games/by-id/{id}/party-play', 400, {
+      path: { id: game.id }, body: { partyPlay: { minPlayers: 9, maxPlayers: 4, singleCopy: false } },
+    });
+  });
+
   test('all live OpenAPI operations have an HTTP assertion', () => {
     const operations = Object.entries(spec.paths).flatMap(([path, pathItem]) =>
       Object.keys(pathItem).filter(method => methods.has(method)).map(method => routeKey(method, path)));
