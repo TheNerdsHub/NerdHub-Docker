@@ -66,6 +66,144 @@ test('Playnite duplicate review requires selecting a separate game', async ({ pa
   }
 });
 
+test('metadata review blacklists an exact Playnite entry and advances to the next game', async ({ page }) => {
+  const token = await signIn(page, 'admin');
+  const headers = { 'X-CSRF-TOKEN': token };
+  const importRows = async rows => {
+    const response = await page.request.post('/api/Games/playnite', {
+      headers,
+      multipart: {
+        steamId: firstSteamId,
+        file: { name: 'review.csv', mimeType: 'text/csv', buffer: Buffer.from(`Name,Sources,Game Id\n${rows}`) },
+      },
+    });
+    expect(response.status()).toBe(200);
+    return response.json();
+  };
+  const title = 'A Metadata Review Blacklist Fixture';
+  const next = 'B Metadata Review Next Fixture';
+  const entries = async () => (await (await page.request.get('/api/Games/metadata/unlinked')).json()).items;
+  let removedId;
+  try {
+    expect(await importRows(`${title},GOG,metadata-review-id\n${next},Epic,metadata-review-id\n`))
+      .toMatchObject({ imported: 2 });
+    removedId = (await entries()).find(game => game.name === title).id;
+    await page.goto('/admin');
+    await page.getByRole('button', { name: `Review game for ${title}` }).click();
+    page.once('dialog', dialog => dialog.dismiss());
+    await page.getByRole('button', { name: 'Blacklist and delete', exact: true }).click();
+    await expect(page.getByRole('heading', { name: `Match ${title}` })).toBeVisible();
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: 'Blacklist and delete', exact: true }).click();
+    await expect(page.getByRole('heading', { name: `Match ${next}` })).toBeVisible();
+    await expect(page.getByRole('button', { name: `Remove ${title} from non-Steam blacklist` })).toBeVisible();
+    expect((await page.request.get(`/api/Games/by-id/${removedId}`)).status()).toBe(404);
+    expect(await importRows('A Renamed Review Fixture,gog,metadata-review-id\n'))
+      .toMatchObject({ imported: 0, blockedManualRows: 1 });
+    expect((await entries()).some(game => game.name === next)).toBe(true);
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: `Remove ${title} from non-Steam blacklist` }).click();
+    await expect(page.getByRole('button', { name: `Remove ${title} from non-Steam blacklist` })).toHaveCount(0);
+    expect(await importRows(`${title},GOG,metadata-review-id\n`)).toMatchObject({ imported: 1 });
+  } finally {
+    if (removedId) await page.request.delete(`/api/Games/metadata/manual-blacklist/${removedId}`, { headers });
+    for (const game of (await entries()).filter(game => [title, next, 'A Renamed Review Fixture'].includes(game.name))) {
+      await page.request.delete(`/api/Games/by-id/${game.id}`, { headers });
+    }
+  }
+});
+
+test('bulk Steam metadata refresh suggests only confirmed store failures for the blacklist', async ({ page }) => {
+  const token = await signIn(page, 'admin');
+  const headers = { 'X-CSRF-TOKEN': token };
+  const ids = [780101, 780102, 780103, 780104];
+  const pending = '/api/Games/metadata/pending-steam';
+  try {
+    const created = await page.request.post('/api/Games/playnite', {
+      headers,
+      multipart: {
+        steamId: firstSteamId,
+        file: {
+          name: 'pending.csv', mimeType: 'text/csv',
+          buffer: Buffer.from('Name,Sources,Game Id\nZZ Pending Metadata First,Steam,780101\nZZ Pending Metadata Second,Steam,780102\nZZ Unavailable Steam Fixture,Steam,780103\nZZ Incomplete Steam Response,Steam,780104\n'),
+        },
+      },
+    });
+    expect(created.status()).toBe(200);
+    expect(await created.json()).toMatchObject({ imported: 4 });
+    await page.goto('/admin');
+    const review = page.getByRole('region', { name: /Games Without a Metadata Source/ });
+    await expect(review.getByText(/Page 1 of/)).toBeVisible();
+    await expect(review.getByText('Steam sync pending')).toHaveCount(0);
+    await review.getByRole('button', { name: 'Select all Steam pending' }).click();
+    await expect(review.getByText('4 selected')).toBeVisible();
+    const queued = page.waitForResponse(response => response.url().endsWith(pending) && response.request().method() === 'POST');
+    await review.getByRole('button', { name: 'Refresh selected Steam metadata' }).click();
+    const receipt = await queued;
+    expect(receipt.status()).toBe(202);
+    expect(receipt.request().postDataJSON()).toEqual(ids);
+    await expect(review.getByText('4 games · 2 updated · 0 skipped · 2 failed')).toBeVisible({ timeout: 30_000 });
+    const { operationId } = await receipt.json();
+    const wrongApp = await page.request.post(`/api/update-jobs/${operationId}/blacklist`, { headers, data: [780104] });
+    expect(wrongApp.status()).toBe(400);
+    await review.getByRole('button', { name: 'Review Steam lookup failures (1)' }).click();
+    const eligible = review.getByRole('checkbox', { name: '780103', exact: true });
+    await expect(eligible).not.toBeChecked();
+    await expect(review.getByRole('checkbox', { name: '780104', exact: true })).toHaveCount(0);
+    await eligible.check();
+    await review.getByRole('button', { name: 'Add 1 to blacklist' }).click();
+    await expect(review.getByText(/Added 1 to the blacklist/)).toBeVisible();
+    expect(await (await page.request.get(pending)).json()).toEqual([780104]);
+    expect((await page.request.get('/api/Games/780103')).status()).toBe(200);
+    for (const id of ids.slice(0, 2)) {
+      expect(await (await page.request.get(`/api/Games/${id}`)).json())
+        .toMatchObject({ shortDescription: 'Metadata from the Steam fixture.' });
+    }
+  } finally {
+    await page.request.delete('/api/Games/blacklist/780103', { headers });
+    for (const id of ids) await page.request.delete(`/api/Games/${id}`, { headers });
+  }
+});
+
+test('Steam review pre-fills the title and links only the confirmed match', async ({ page }) => {
+  await signIn(page, 'admin');
+  const first = '000000000000000000000081';
+  const second = '000000000000000000000082';
+  const games = [
+    { id: first, name: 'Offline Racer', appid: null, canBlacklist: false },
+    { id: second, name: 'Offline Runner', appid: null, canBlacklist: false },
+  ];
+  await page.route('**/api/Games/metadata/unlinked?*', async route => {
+    const { searchParams } = new URL(route.request().url());
+    if (searchParams.get('queue') !== 'igdb') return route.fallback();
+    await route.fulfill({ json: { items: games, total: games.length, page: 1, lastPage: 1, igdbEnabled: true } });
+  });
+  await page.route(`**/api/Games/metadata/by-id/${first}/steam*`, async route => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({ appId: 81, mergeExisting: false });
+      games.shift();
+      await route.fulfill({ status: 204 });
+      return;
+    }
+    expect(new URL(route.request().url()).searchParams.get('title')).toBe('Offline Racer');
+    await route.fulfill({ json: [
+      { appId: 81, name: 'Offline Racer', inCatalog: false, similarity: 2 },
+      { appId: 83, name: 'Offline Racer 2', inCatalog: true, similarity: 0 },
+    ] });
+  });
+  await page.route(`**/api/Games/metadata/by-id/${second}/steam?*`, route => route.fulfill({ json: [] }));
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'Review Steam matches' }).click();
+  await expect(page.getByRole('heading', { name: 'Match Offline Racer', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Steam title')).toHaveValue('Offline Racer');
+  await expect(page.getByText('App 81 · Exact title')).toBeVisible();
+  const linked = page.waitForResponse(response => response.url().endsWith(`/${first}/steam`) && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Link Steam match Offline Racer', exact: true }).click();
+  expect((await linked).status()).toBe(204);
+  await expect(page.getByRole('heading', { name: 'Match Offline Runner', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Steam title')).toHaveValue('Offline Runner');
+});
+
 test('mobile navigation opens the filter sheet, restores filters, and toggles theme', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
@@ -232,7 +370,7 @@ test('admin mapping, library selection and input validation work through the job
   await page.getByRole('button', { name: 'Save account' }).click();
   await expect(page.getByRole('cell', { name: 'Browser Mapped User', exact: true })).toBeVisible();
   await expect(page.getByLabel('Steam ID', { exact: true })).toHaveValue('');
-  await page.getByRole('button', { name: 'Select All' }).click();
+  await page.getByRole('button', { name: 'Select All', exact: true }).click();
   await page.getByRole('button', { name: /Use \d+ selected accounts? for library update/ }).click();
   const steam = page.getByLabel('Steam IDs (comma separated)', { exact: true });
   await expect(steam).toHaveValue(new RegExp(firstSteamId));
@@ -272,6 +410,11 @@ test('admin sees expired jobs, submits a scoped refresh, and sees a bulk refresh
   await manifests.click();
   await expect(page.getByText('Fixture queue unavailable')).toBeVisible();
   await page.unroute('**/api/update-jobs');
+  let gameReads = 0;
+  await page.route('**/api/Games/200', async route => {
+    gameReads++;
+    await route.continue();
+  });
   await page.goto('/games/200');
   const scoped = page.waitForResponse(response =>
     response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/update-jobs');
@@ -280,6 +423,13 @@ test('admin sees expired jobs, submits a scoped refresh, and sees a bulk refresh
   expect(receipt.status()).toBe(202);
   expect(receipt.request().postDataJSON()).toMatchObject({ kind: 'metadata', appIds: [200] });
   await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => gameReads).toBe(2);
+  await page.waitForLoadState('networkidle');
+  expect(gameReads).toBe(2);
+  await page.reload();
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(gameReads).toBe(3);
 });
 
 test('admins can exclude individual failed games before blacklisting', async ({ page }) => {

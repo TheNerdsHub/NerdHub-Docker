@@ -590,6 +590,17 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('admin', 'POST', metadata + '/by-id/{id}/igdb', 503, {
       path: { id: game.id }, body: { igdbId: 42 },
     });
+    const pending = metadata + '/pending-steam';
+    const manualBlacklist = metadata + '/manual-blacklist';
+    const metadataPath = { id: game.id };
+    await call('member', 'GET', pending, 403);
+    expect(await get('admin', pending)).toEqual(expect.any(Array));
+    await call('admin', 'POST', pending, 400, { body: [] });
+    expect(await get('admin', manualBlacklist)).toEqual(expect.any(Array));
+    await call('admin', 'DELETE', manualBlacklist + '/{id}', 204, { path: metadataPath });
+    await call('admin', 'POST', metadata + '/by-id/{id}/blacklist-and-delete', 409, { path: metadataPath });
+    await call('admin', 'GET', metadata + '/by-id/{id}/steam', 404, { path: metadataPath });
+    await call('admin', 'POST', metadata + '/by-id/{id}/steam', 409, { path: metadataPath, body: { appId: 201 } });
   });
 
   test('logout removes the authenticated session', async () => {

@@ -179,6 +179,7 @@ function steamLibrary(response, url) {
 const gameNames = {
   200: 'Fixture Alpha', 201: 'Fixture Alpine', 202: 'Fixture Free',
   203: 'Fixture Unpriced', 205: 'Fixture Blocklisted', 206: 'Fixture Imported',
+  780101: 'ZZ Pending Metadata First', 780102: 'ZZ Pending Metadata Second',
 };
 
 function steamStore(response, url) {
@@ -189,6 +190,7 @@ function steamStore(response, url) {
   observations.push({ kind: filter ? 'price' : 'metadata', ids, country: url.searchParams.get('cc') });
   if ((!filter && ids.length !== 1) || (filter && filter !== 'price_overview'))
     return json(response, { error: 'unexpected_store_query' }, 400);
+  if (!filter && ids[0] === 780104) return json(response, {});
   return json(response, Object.fromEntries(ids.map(id => {
     if (id === 206 && filter) return [id, { success: false }];
     if (id === 204 && filter) return [id, { success: true, data: { price_overview: {
