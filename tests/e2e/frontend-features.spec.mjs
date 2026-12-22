@@ -249,3 +249,30 @@ test('admins can exclude individual failed games before blacklisting', async ({ 
   await sync.click();
   await expect(page.getByRole('button', { name: 'Review failed App IDs (2)' })).toBeVisible({ timeout: 30000 });
 });
+
+test('blacklist search offers exact manual additions with confirmation', async ({ page }) => {
+  await signIn(page, 'admin');
+  await page.goto('/admin');
+  const search = page.getByRole('searchbox', { name: 'Search blacklist by App ID' });
+  const add = page.getByRole('button', { name: /^Add App ID/ });
+  for (const value of ['', '0', '2.5', 'abc', '2147483648', '205']) {
+    await search.fill(value);
+    await expect(add).toHaveCount(0);
+  }
+  await search.fill('20');
+  await expect(add).toHaveText('Add App ID 20 to blacklist');
+  await expect(page.getByRole('button', { name: 'Remove App ID 205 from blacklist' })).toBeVisible();
+  await search.fill('834450');
+  await expect(page.getByRole('link', { name: 'SteamDB for App ID 834450' })).toBeVisible();
+  page.once('dialog', dialog => dialog.dismiss());
+  await add.click();
+  await expect(add).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await add.click();
+  const remove = page.getByRole('button', { name: 'Remove App ID 834450 from blacklist' });
+  await expect(remove).toBeVisible();
+  await expect(add).toHaveCount(0);
+  page.once('dialog', dialog => dialog.accept());
+  await remove.click();
+  await expect(add).toBeVisible();
+});

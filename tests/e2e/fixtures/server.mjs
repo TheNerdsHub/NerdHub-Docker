@@ -190,6 +190,7 @@ function steamStore(response, url) {
   if ((!filter && ids.length !== 1) || (filter && filter !== 'price_overview'))
     return json(response, { error: 'unexpected_store_query' }, 400);
   return json(response, Object.fromEntries(ids.map(id => {
+    if (id === 206 && filter) return [id, { success: false }];
     if (id === 204 && filter) return [id, { success: true, data: { price_overview: {
       currency: 'JPY', initial: 1800, final: 1480, discount_percent: 17, final_formatted: '¥1,480',
     } } }];

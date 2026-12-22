@@ -333,10 +333,17 @@ test.describe('Every registered HTTP endpoint', () => {
 
     const { operationId: prices } = await post('admin', '/api/Games/start-price-update');
     const result = await finishJob(prices);
-    await call('admin', 'POST', jobStatus + '/blacklist', 409, { path: { operationId: prices }, body: [204] });
+    await call('admin', 'POST', jobStatus + '/blacklist', 400, { path: { operationId: prices }, body: [206, 204] });
     expect(result).toMatchObject({ phase: 'Partial', result: {
-      freeGamesCount: 1, unavailableGamesCount: 1, failedGamesCount: 1, failedAppIds: [204],
+      freeGamesCount: 1, unavailableGamesCount: 1, failedGamesCount: 2, failedAppIds: [204, 206],
+      storeLookupFailures: [206], skippedDueToBlacklist: [205],
     } });
+    await call('admin', 'POST', jobStatus + '/blacklist', 200, { path: { operationId: prices }, body: [206] });
+    const nextPrices = await post('admin', '/api/Games/start-price-update');
+    expect((await finishJob(nextPrices.operationId)).result).toMatchObject({
+      failedAppIds: [204], skippedDueToBlacklist: [205, 206], storeLookupFailures: [],
+    });
+    await call('admin', 'DELETE', '/api/Games/blacklist/{appId}', 204, { path: { appId: 206 } });
     const byId = id => get('anon', '/api/Games/{appid}', { path: { appid: id } });
     expect(await byId(202)).toMatchObject({ priceOverview: null, priceObservation: { status: 'free' } });
     expect(await byId(203)).toMatchObject({ priceOverview: null, priceObservation: { status: 'unavailable' } });
@@ -353,7 +360,7 @@ test.describe('Every registered HTTP endpoint', () => {
     expect(trace.every(entry => entry.kind === 'library' || entry.country === 'us')).toBe(true);
   });
 
-  test('only failed details from a completed library sync can be blacklisted', async () => {
+  test('library review and manual additions respect permissions and allow retries', async () => {
     const queue = () => post('admin', '/api/update-jobs', { kind: 'libraries', steamIds: ['76561198000000088'] }, 202);
     const { operationId } = await queue();
     const { result } = await finishJob(operationId);
@@ -371,6 +378,13 @@ test.describe('Every registered HTTP endpoint', () => {
     const remove = list + '/{appId}';
     const path = { appId: 780001 };
     await call('member', 'GET', list, 403);
+    await call('member', 'POST', list, 403, { body: 834450 });
+    await call('admin', 'POST', list, 400, { body: 834450, csrf: false });
+    for (const body of [0, -1, 2147483648, 1.25]) await call('admin', 'POST', list, 400, { body });
+    expect(await post('admin', list, 834450)).toEqual({ added: 1, alreadyListed: 0 });
+    expect(await post('admin', list, 834450)).toEqual({ added: 0, alreadyListed: 1 });
+    expect(await get('admin', list)).toContain(834450);
+    await call('admin', 'DELETE', remove, 204, { path: { appId: 834450 } });
     await call('member', 'DELETE', remove, 403, { path });
     await call('admin', 'DELETE', remove, 400, { path, csrf: false });
     expect(await get('admin', list)).toEqual(expect.arrayContaining([780001, 780002]));

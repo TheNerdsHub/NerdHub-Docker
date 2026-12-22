@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { app, appVersion, production, restrictNetwork, signIn } from './support.mjs';
+import { app, appVersion, firstSteamId, production, restrictNetwork, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
@@ -106,11 +106,21 @@ test('admin signs in, deletes a quote, and can follow a pricing update', async (
   await expect(quote).toHaveCount(0);
 
   await page.goto('/admin');
+  if ((await page.request.get('/api/Games/206')).status() === 404) {
+    const sync = await page.request.post('/api/Games/update-owned-games?appIdsToUpdate=206', {
+      headers: { 'X-CSRF-TOKEN': csrfToken, 'Content-Type': 'application/json' },
+      data: JSON.stringify(firstSteamId),
+    });
+    expect(sync.ok()).toBe(true);
+  }
   const pricing = page.getByRole('button', { name: 'Update prices' });
   await expect(pricing).toBeEnabled();
   await pricing.click();
   await expect(page.getByText('Partial', { exact: true })).toBeVisible({ timeout: 32_000 });
-  await expect(page.getByRole('button', { name: /Review failed App IDs/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Review Steam lookup failures (1)' }).click();
+  await expect(page.getByRole('checkbox', { name: '206', exact: true })).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: '204', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add 0 to blacklist' })).toBeDisabled();
   await page.getByText('Full results').click();
   await expect(page.getByText(/"unavailableGamesCount": 1/)).toBeVisible();
 });
