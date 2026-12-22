@@ -27,6 +27,21 @@ See [Existing Deployment](#existing-deployment) for reusing a database.
 The app listens at `http://127.0.0.1:9004` by default. For browser sign-in, configure
 the HTTPS ingress and OIDC redirect URI as described under [Existing Deployment](#existing-deployment).
 
+## Direct LAN access
+
+For a trusted network, set `APP_BIND` to the server LAN address or `0.0.0.0` for
+all IPv4 interfaces. Setup prompts for the bind address and host port and keeps
+existing values when you press Enter. To apply a change to an existing deployment,
+edit `.env` and run these commands from the Compose directory.
+
+```sh
+docker compose up -d --no-deps --force-recreate app
+docker compose port app 8080
+```
+
+For `0.0.0.0:9004`, open `http://<server-lan-ip>:9004` from the other machine.
+Keep access limited to trusted networks, especially when OIDC is off.
+
 ## Browser access
 
 Leave the OIDC settings blank for a trusted private network. Anyone who can reach

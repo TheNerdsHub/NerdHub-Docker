@@ -9,6 +9,10 @@ export const firstSteamId = '76561198000000001';
 export const secondSteamId = '76561198000000002';
 export const firstDiscordId = '100000000000000001';
 export const secondDiscordId = '100000000000000002';
+export const coverPng = {
+  name: 'cover.png', mimeType: 'image/png',
+  buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVQI12N0a9ryn4GBgYGJAQoAJXoCf5fo1zkAAAAASUVORK5CYII=', 'base64'),
+};
 
 export async function client(baseURL = app, token) {
   return request.newContext({

@@ -91,9 +91,31 @@ if confirm 'Configure OIDC sign-in?'; then
     ask trusted_proxy 'HTTPS reverse proxy source IP as seen by the app (optional): '
 fi
 
+# Read only the published port settings. Never source a deployment .env as shell code.
+app_bind=127.0.0.1
+app_port=9004
+if [[ $replace == yes ]]; then
+    while IFS='=' read -r key value || [[ -n $key ]]; do
+        value=${value//\"/}
+        value=${value//\'/}
+        case $key in
+            APP_BIND) app_bind=${value:-127.0.0.1} ;;
+            APP_PORT) app_port=${value:-9004} ;;
+        esac
+    done < .env
+fi
+printf '%s\n' 'Use 0.0.0.0 for direct access on all IPv4 interfaces, a server LAN IP for one interface, or 127.0.0.1 for local access.'
+ask bind_input "App bind address [$app_bind]: "
+ask port_input "App host port [$app_port]: "
+app_bind=${bind_input:-$app_bind}
+app_port=${port_input:-$app_port}
+[[ $app_port =~ ^[1-9][0-9]{0,4}$ && $app_port -le 65535 ]] || fail "Invalid host port."
+
 env_file=$(mktemp .env.setup.XXXXXX)
 trap 'rm -f -- "$env_file"' EXIT
 {
+    write_env APP_BIND "$app_bind"
+    write_env APP_PORT "$app_port"
     write_env APP_IMAGE ghcr.io/thenerdshub/nerdhub-app:latest
     write_env DISCORD_IMAGE ghcr.io/thenerdshub/nerdhub-discord:latest
     write_env MONGO_IMAGE "$mongo_image"

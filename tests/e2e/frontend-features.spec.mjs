@@ -1,8 +1,39 @@
 import { expect, test } from '@playwright/test';
-import { app, firstSteamId, restrictNetwork, signIn } from './support.mjs';
+import { app, coverPng, firstSteamId, restrictNetwork, signIn } from './support.mjs';
 
 test.use({ timezoneId: 'UTC' });
 test.beforeEach(async ({ context }) => restrictNetwork(context));
+
+test('an admin adds an emulated game and can open it from the default library', async ({ page }) => {
+  const token = await signIn(page, 'admin');
+  await page.goto('/admin');
+  const form = page.getByRole('group', { name: 'Game information' });
+  const title = 'Manual library fixture';
+  await form.getByLabel('Game title').fill(title);
+  await form.getByLabel('Platform').fill('Nintendo 64');
+  await form.getByLabel('Description').fill('A game added from the admin page.');
+  await form.getByLabel('Cover image').setInputFiles(coverPng);
+  await form.getByRole('button', { name: 'Add owner' }).click();
+  await form.getByRole('textbox', { name: 'Owner name', exact: true }).fill('Local fixture player');
+  await form.getByLabel('Playtime in minutes').fill('75');
+  const saved = page.waitForResponse(response => response.url().endsWith('/api/Games/manual') && response.request().method() === 'POST');
+  await form.getByRole('button', { name: 'Add to library' }).click();
+  const response = await saved;
+  expect(response.status()).toBe(201);
+  const { id } = await response.json();
+  try {
+    await expect(page.getByRole('link', { name: 'View game' })).toHaveAttribute('href', `/games/${id}`);
+    await page.goto(`/games?q=${encodeURIComponent(title)}`);
+    await page.getByRole('link', { name: new RegExp(title) }).click();
+    await expect(page.getByRole('heading', { name: title })).toBeVisible();
+    await expect(page.getByText('Nintendo 64', { exact: true })).toBeVisible();
+    await expect(page.getByText('Local fixture player · 1h 15m')).toBeVisible();
+    await expect(page.getByRole('img', { name: title })).toHaveJSProperty('naturalWidth', 2);
+  } finally {
+    const removed = await page.request.delete(`/api/Games/by-id/${id}`, { headers: { 'X-CSRF-TOKEN': token } });
+    expect(removed.status()).toBe(204);
+  }
+});
 
 test('mobile navigation opens the filter sheet, restores filters, and toggles theme', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

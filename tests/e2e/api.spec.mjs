@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
   app, appVersion, production, identity, botToken, firstSteamId, secondSteamId, firstDiscordId, secondDiscordId,
-  client, query, restrictNetwork, signIn, waitForApp,
+  client, coverPng, query, restrictNetwork, signIn, waitForApp,
 } from './support.mjs';
 
 const exercised = new Set();
@@ -12,7 +12,7 @@ let spec;
 let contexts;
 
 async function call(actor, method, template, expected, options = {}) {
-  const { path = {}, params, body, csrf = true, headers = {}, redirects = 0 } = options;
+  const { path = {}, params, body, multipart, csrf = true, headers = {}, redirects = 0 } = options;
   const target = template.replace(/\{(\w+)\}/g, (_, key) => {
     if (path[key] === undefined) throw new Error(`Missing value for ${key} in ${template}`);
     return encodeURIComponent(path[key]);
@@ -22,6 +22,7 @@ async function call(actor, method, template, expected, options = {}) {
     method,
     maxRedirects: redirects,
     data: body === undefined ? undefined : JSON.stringify(body),
+    multipart,
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(csrf && token && method !== 'GET' ? { 'X-CSRF-TOKEN': token } : {}),
@@ -130,6 +131,43 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('anon', 'POST', '/api/session/login', 404);
     await call('anon', 'POST', '/api/session/logout', 401);
     await call('member', 'POST', '/api/session/logout', 400, { csrf: false });
+  });
+
+  test('manual games appear with the default price filter and use ObjectId for details and covers', async () => {
+    const route = '/api/Games/manual';
+    const detail = '/api/Games/by-id/{id}';
+    const cover = detail + '/cover';
+    const multipart = {
+      Name: 'Manual arcade fixture', Platform: 'Arcade',
+      'Owners[0].SteamId': firstSteamId, 'Owners[0].PlaytimeMinutes': '90',
+      'Owners[1].Name': 'Local player', 'Owners[1].PlaytimeMinutes': '45',
+      Cover: coverPng,
+    };
+    await call('member', 'POST', route, 403, { multipart });
+    await call('admin', 'POST', route, 400, { multipart, csrf: false });
+    const game = await (await call('admin', 'POST', route, 201, { multipart })).json();
+    const path = { id: game.id };
+    const other = await (await call('admin', 'POST', route, 201, {
+      multipart: { Name: 'Second manual fixture', Platform: 'Arcade' },
+    })).json();
+    try {
+      expect(game).toMatchObject({ appid: null, platformName: 'Arcade', totalPlaytimeMinutes: 135 });
+      expect(other.id).not.toBe(game.id);
+      expect((await get('anon', '/api/catalog', {
+        params: { search: 'Manual arcade fixture', hideNoPrice: true, multiOwner: true, owners: firstSteamId },
+      })).items).toContainEqual(expect.objectContaining({ id: game.id, manualOwnerNames: ['Local player'] }));
+      expect(await get('anon', detail, { path })).toMatchObject({
+        id: game.id, manualOwners: [{ name: 'Local player', playtimeMinutes: 45 }],
+      });
+      const image = await call('anon', 'GET', cover, 200, { path });
+      expect(image.headers()['content-type']).toBe('image/webp');
+      expect((await image.body()).subarray(8, 12).toString()).toBe('WEBP');
+      await call('anon', 'GET', cover, 404, { path: { id: other.id } });
+    } finally {
+      await call('admin', 'DELETE', detail, 204, { path });
+      await call('admin', 'DELETE', detail, 204, { path: { id: other.id } });
+    }
+    await call('anon', 'GET', detail, 404, { path });
   });
 
   test('catalog search, paging, filters, detail and playtime', async () => {
