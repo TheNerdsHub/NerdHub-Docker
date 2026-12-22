@@ -396,6 +396,15 @@ test.describe('Every registered HTTP endpoint', () => {
     expect(retry.result.skippedDueToBlacklist).toEqual([780002]);
   });
 
+  test('catalog deletion requires an admin and CSRF protection', async () => {
+    const route = '/api/Games/{appid}';
+    const path = { appid: 2147483647 };
+    await call('anon', 'DELETE', route, 401, { path });
+    await call('member', 'DELETE', route, 403, { path });
+    await call('admin', 'DELETE', route, 400, { path, csrf: false });
+    await call('admin', 'DELETE', route, 404, { path });
+  });
+
   test('logout removes the authenticated session', async () => {
     await call('member', 'POST', '/api/session/logout', 200);
     expect(await get('member', '/api/session')).toMatchObject({ user: null, csrfToken: null });
