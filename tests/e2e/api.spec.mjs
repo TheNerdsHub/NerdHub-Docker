@@ -170,6 +170,35 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('anon', 'GET', detail, 404, { path });
   });
 
+  test('Playnite imports merge ownership by library game ID', async () => {
+    const route = '/api/Games/playnite';
+    const detail = '/api/Games/by-id/{id}';
+    const name = 'Playnite import fixture';
+    const file = {
+      name: 'library.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from(`Name,Sources,Game Id,Platforms\n${name},GOG,nerdhub-e2e-1,Windows\n`),
+    };
+    const multipart = { file, steamId: firstSteamId };
+    await call('member', 'POST', route, 403, { multipart });
+    const imported = await call('admin', 'POST', route, 200, { multipart });
+    const catalog = () => get('anon', '/api/catalog', { params: { search: name } });
+    const [game] = (await catalog()).items;
+    expect(game).toBeDefined();
+    const path = { id: game.id };
+    try {
+      expect(await imported.json()).toEqual({ imported: 1, skipped: 0 });
+      expect(game).toMatchObject({ appid: null, librarySource: 'GOG', platformName: 'Windows' });
+      await call('admin', 'POST', route, 200, { multipart: { file, steamId: secondSteamId } });
+      expect((await catalog()).items.map(item => item.id)).toEqual([game.id]);
+      expect((await get('anon', detail, { path })).ownedBy.steamId).toEqual(
+        expect.arrayContaining([firstSteamId, secondSteamId]),
+      );
+    } finally {
+      await call('admin', 'DELETE', detail, 204, { path });
+    }
+  });
+
   test('catalog search, paging, filters, detail and playtime', async () => {
     const page = await get('anon', '/api/catalog');
     expect(page).toMatchObject({ total: 57, hasMore: true });

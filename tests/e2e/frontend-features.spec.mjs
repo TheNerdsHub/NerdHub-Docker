@@ -199,7 +199,7 @@ test('admin mapping, library selection and input validation work through the job
   await page.getByPlaceholder('Username *').fill('BrowserMapper');
   await page.getByPlaceholder('Nickname (optional)').fill('Browser Mapped User');
   await page.getByRole('button', { name: 'Save mapping' }).click();
-  await expect(page.getByText('Browser Mapped User')).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Browser Mapped User', exact: true })).toBeVisible();
   await expect(page.getByPlaceholder('Steam ID *')).toHaveValue('');
   await page.getByRole('button', { name: 'Select All' }).click();
   await page.getByRole('button', { name: /Use \d+ selected users for sync/ }).click();
