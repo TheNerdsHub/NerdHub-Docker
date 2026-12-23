@@ -39,6 +39,7 @@ Compose with `--env-file`.
 | `NERDHUB_PUBLIC_URL` | Browser-facing NerdHub base URL for links in Discord commands. Optional. |
 | `BACKEND_STEAM_API_KEY` | Steam Web API key for library sync. Optional. |
 | `STEAM_STORE_COUNTRY`, `STEAM_STORE_CURRENCY` | Steam Store region and currency. Default to `us` and `USD`. |
+| `ITAD_API_KEY` | Optional IsThereAnyDeal API key for US PC offers during price updates. |
 | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET` | Twitch application credentials for IGDB matching. Leave both blank to hide IGDB matching actions while keeping the unlinked-games queue. |
 | `IMGPROXY_URL` | Browser image proxy URL. Defaults to the app's built-in `/images` route. Set it to an empty string for direct image URLs. |
 | `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Set all three to enable browser sign-in. Blank enables open access for trusted networks. |
