@@ -600,6 +600,8 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('admin', 'DELETE', manualBlacklist + '/{id}', 204, { path: metadataPath });
     await call('admin', 'POST', metadata + '/by-id/{id}/blacklist-and-delete', 409, { path: metadataPath });
     await call('admin', 'GET', metadata + '/by-id/{id}/steam', 404, { path: metadataPath });
+    await call('admin', 'POST', metadata + '/by-id/{id}/ignore-steam-match', 404, { path: metadataPath });
+    await call('admin', 'DELETE', metadata + '/by-id/{id}/ignore-steam-match', 404, { path: metadataPath });
     await call('admin', 'POST', metadata + '/by-id/{id}/steam', 409, { path: metadataPath, body: { appId: 201 } });
   });
 
