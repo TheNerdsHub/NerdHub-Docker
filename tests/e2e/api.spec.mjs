@@ -221,9 +221,13 @@ test.describe('Every registered HTTP endpoint', () => {
       const body = { name: '$Cleaned Playnite title' };
       await call('member', 'POST', title, 403, { path, body });
       await call('admin', 'POST', title, 204, { path, body });
+      const details = detail + '/details';
+      const edit = { shortDescription: 'Edited Playnite description', notes: 'Private catalog fixture' };
+      await call('member', 'POST', details, 403, { path, body: edit });
+      await call('admin', 'POST', details, 204, { path, body: edit });
       await call('admin', 'POST', route, 200, { multipart });
       expect(await get('anon', detail, { path })).toMatchObject({
-        name: body.name, librarySource: 'GOG', totalPlaytimeMinutes: 120,
+        name: body.name, librarySource: 'GOG', totalPlaytimeMinutes: 120, ...edit,
       });
     } finally {
       await call('admin', 'DELETE', detail, 204, { path });
@@ -599,6 +603,8 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('admin', 'POST', metadata + '/by-id/{id}/igdb', 503, {
       path: { id: game.id }, body: { igdbId: 42 },
     });
+    await call('member', 'GET', metadata + '/steam', 403, { params: { title: 'Fixture game' } });
+    await call('admin', 'GET', metadata + '/steam', 400);
     const pending = metadata + '/pending-steam';
     const manualBlacklist = metadata + '/manual-blacklist';
     const metadataPath = { id: game.id };
