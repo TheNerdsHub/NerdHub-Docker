@@ -216,6 +216,15 @@ test.describe('Every registered HTTP endpoint', () => {
       const other = (await catalog()).items.find(item => item.id !== game.id);
       expect(other).toBeDefined();
       await call('admin', 'DELETE', detail, 204, { path: { id: other.id } });
+
+      const title = detail + '/title';
+      const body = { name: '$Cleaned Playnite title' };
+      await call('member', 'POST', title, 403, { path, body });
+      await call('admin', 'POST', title, 204, { path, body });
+      await call('admin', 'POST', route, 200, { multipart });
+      expect(await get('anon', detail, { path })).toMatchObject({
+        name: body.name, librarySource: 'GOG', totalPlaytimeMinutes: 120,
+      });
     } finally {
       await call('admin', 'DELETE', detail, 204, { path });
     }
