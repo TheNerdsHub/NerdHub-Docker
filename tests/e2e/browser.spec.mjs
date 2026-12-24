@@ -60,6 +60,84 @@ test('browse, scroll, search, and return to the same library results', async ({ 
   await expect(page.getByRole('heading', { name: 'Page Not Found' })).toBeVisible();
 });
 
+test('the games grid combines party play filters and clears them', async ({ page }) => {
+  await page.goto('/games');
+  await expect(page.locator('.games-grid .game-card').first()).toBeVisible();
+  const controls = page.getByRole('group', { name: 'Party Play' });
+  const players = controls.getByLabel('Number of Players');
+  await players.fill('4');
+  await players.press('Tab');
+  await expect(page).toHaveURL(url => url.searchParams.get('partyPlayers') === '4');
+  await controls.getByLabel('Play Mode').selectOption('native');
+  await controls.getByLabel('Connection Type').selectOption('online');
+  await expect(page).toHaveURL(url => ['partyPlayers', 'partyMode', 'partyConnection']
+    .every(key => url.searchParams.has(key)));
+  await expect(page.locator('.games-grid .game-card')).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: 'Fixture Alpha', exact: true })).toBeVisible();
+  await controls.getByLabel('Single Copy').check();
+  await expect(page.getByText('No games match these filters.')).toBeVisible();
+  await page.reload();
+  await expect(players).toHaveValue('4');
+  await expect(controls.getByLabel('Single Copy')).toBeChecked();
+  await controls.getByLabel('Play Mode').selectOption({ label: 'Unverified' });
+  await expect(page).toHaveURL(url => url.searchParams.get('partyMode') === 'unverified' &&
+    !url.searchParams.has('partyPlayers') && !url.searchParams.has('partySingleCopy'));
+  await expect(players).toBeDisabled();
+  await expect(page.getByRole('heading', { name: 'Fixture Alpha', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear Filters', exact: true }).click();
+  await expect(players).toHaveValue('');
+  await expect(controls.getByLabel('Single Copy')).not.toBeChecked();
+  await expect(page).toHaveURL(url => !url.searchParams.has('partyPlayers') && !url.searchParams.has('partyMode'));
+});
+
+test('an admin can save independent native connections for one game', async ({ page }) => {
+  const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+  const name = 'Multiple Native Modes Fixture';
+  const response = await page.request.post('/api/Games/manual', {
+    headers, multipart: { Name: name, Platform: 'Arcade' },
+  });
+  await expect(response).toBeOK();
+  const { id } = await response.json();
+  const games = page.locator('.games-grid .game-card');
+  const unverified = '/games?' + new URLSearchParams({ q: name, partyMode: 'unverified' });
+  try {
+    await page.goto(unverified);
+    await expect(games).toHaveCount(1);
+    await page.goto('/games/' + id);
+    await page.getByRole('button', { name: 'Edit Party Play', exact: true }).click();
+    await page.getByRole('button', { name: 'Add Native Mode' }).click();
+    const local = page.getByRole('group', { name: 'Additional Native Mode 1' });
+    await local.getByLabel('Maximum Players').fill('8');
+    await expect(local.getByLabel('Connection')).toHaveValue('local');
+    await page.getByRole('button', { name: 'Add Native Mode' }).click();
+    const lan = page.getByRole('group', { name: 'Additional Native Mode 2' });
+    await lan.getByLabel('Connection').selectOption('lan');
+    await lan.getByLabel('Maximum Players').fill('8');
+    await lan.getByLabel('One Owner Can Host the Group').uncheck();
+    await page.getByRole('button', { name: 'Save Party Settings' }).click();
+    await expect(page.getByText(/2–8 players · Same System \/ Split-Screen/)).toBeVisible();
+    await expect(page.getByText(/2–8 players · LAN/)).toBeVisible();
+    await expect(page.getByText(/2–4 players · Online/)).toBeVisible();
+
+    const browse = (partyConnection, partyPlayers, partySingleCopy = false) => page.goto('/games?' + new URLSearchParams({
+      q: name, partyConnection, partyPlayers, partySingleCopy,
+    }));
+    await browse('local', 8, true);
+    await expect(games).toHaveCount(1);
+    await browse('lan', 8, true);
+    await expect(page.getByText(/No games match/)).toBeVisible();
+    await browse('wireless', 8);
+    await expect(games).toHaveCount(1);
+    await expect(page.getByRole('group', { name: 'Party Play' }).getByLabel('Connection Type')).toHaveValue('lan');
+    await browse('online', 8);
+    await expect(page.getByText(/No games match/)).toBeVisible();
+    await page.goto(unverified);
+    await expect(page.getByText(/No games match/)).toBeVisible();
+  } finally {
+    await page.request.delete('/api/Games/by-id/' + id, { headers });
+  }
+});
+
 test('without OIDC the admin console, quote archive and bracket deletion work without sign-in', async ({ page }) => {
   // The production fixture is API-only. Serve the same web build against its open API.
   await page.route('**/api/**', async route => {

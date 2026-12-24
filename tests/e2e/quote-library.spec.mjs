@@ -3,6 +3,56 @@ import { restrictNetwork, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
+test('a member can collapse and expand an individual quotee across views', async ({ page }) => {
+  await signIn(page, 'member');
+  await page.goto('/quotes?q=Seed+quote');
+  const alice = page.getByRole('button', { name: 'Alice', exact: true });
+  const cards = page.locator('.quote-group').filter({ has: alice }).locator('article');
+  await expect(cards.first()).toBeVisible();
+  await alice.click();
+  await expect(alice).toHaveAttribute('aria-expanded', 'false');
+  await expect(cards).toHaveCount(0);
+  await expect(page.getByText('26 Quotes').first()).toBeVisible();
+  await page.getByRole('tab', { name: 'Table' }).click();
+  await expect(alice).toHaveAttribute('aria-expanded', 'false');
+  await alice.press('Enter');
+  await expect(alice).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('.quote-group').filter({ has: alice }).getByRole('table')).toBeVisible();
+});
+
+test('active quotee filters refresh after the last quote is archived or restored', async ({ page }) => {
+  const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+  const person = 'Archive Filter Fixture';
+  const saved = await page.request.post('/api/Quotes', { headers, data: {
+    quoteText: 'Archive filter fixture', quotedPersons: [person],
+  } });
+  await expect(saved).toBeOK();
+  const { id } = await saved.json();
+  try {
+    await page.goto('/quotes');
+    const filter = page.getByRole('button', { name: 'All Quotees' });
+    const option = page.getByRole('menuitemcheckbox', { name: person });
+    await filter.click();
+    await option.click();
+    await expect(page).toHaveURL(url => url.searchParams.get('persons') === person);
+    await page.keyboard.press('Escape');
+
+    const archive = async archived => {
+      const response = await page.request.put('/api/Quotes/archive', { headers, data: { ids: [id], archived } });
+      await expect(response).toBeOK();
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    };
+    await archive(true);
+    await expect(page).toHaveURL(url => !url.searchParams.has('persons'));
+    await filter.click();
+    await expect(option).toHaveCount(0);
+    await archive(false);
+    await expect(option).toBeVisible();
+  } finally {
+    await page.request.delete('/api/Quotes/' + id, { headers });
+  }
+});
+
 test('a conversation has a single permalink and one selection across both speakers', async ({ page }) => {
   const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
   const quoteText = 'Shared conversation with two speakers';
@@ -60,6 +110,7 @@ test('a long grid combines overlapping batches and drops a pending load after a 
   await expect(page.getByText('269 Quotes', { exact: true })).toBeVisible();
   await more.scrollIntoViewIfNeeded();
   await expect(page.getByText('Loading more quotes…')).toBeVisible();
+  await expect(more).toHaveCount(0);
   expect(pages).toEqual([1, 2, 3, 4, 5]);
   await page.getByRole('searchbox').fill('Seed quote 00');
   await expect(cards).toHaveCount(1);

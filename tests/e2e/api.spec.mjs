@@ -289,6 +289,10 @@ test.describe('Every registered HTTP endpoint', () => {
       await call('admin', 'POST', '/api/Games/by-id/{id}/party-play', 204, {
         path: { id: before.id }, body: { expectedRevision: (await game()).editRevision, partyPlay: { minPlayers: 2, maxPlayers: 2, singleCopy: false, stores: ['Steam', 'Epic'] } },
       });
+      const crossplay = await get('anon', '/api/catalog', { params: {
+        search: '206', hideNoPrice: false, partyPlayers: 2, partyMode: 'native', partyCrossplay: true,
+      } });
+      expect(crossplay).toMatchObject({ total: 1, items: [{ appid: 206 }] });
       const shared = async () => (await post('bot', '/api/game-lookup/shared', {
         participants: [firstDiscordId, secondDiscordId], discordIds: true, maxBuyers: 0,
       })).games.map(game => game.appid);
@@ -364,6 +368,19 @@ test.describe('Every registered HTTP endpoint', () => {
       const undo = { expectedRevision: history.revision, revision: history.items[0].revision };
       try {
         expect(history.items[0]).toMatchObject({ source: alias.name, target: alpha.name, canUndo: true });
+        const party = async params => get('anon', '/api/catalog', { params: { search: 'Fixture Al', ...params } });
+        const moddedCatalog = await party({ partyPlayers: 2, partyMode: 'modded', partySingleCopy: true, partyConnection: 'online' });
+        expect(moddedCatalog).toMatchObject({ total: 1, items: [{ id: alpha.id }] });
+        expect(moddedCatalog.unfilteredTotal).toBeGreaterThan(1);
+        expect((await party({ partyPlayers: 3, partyMode: 'native' })).total).toBe(1);
+        for (const params of [
+          { partyPlayers: 3, partyMode: 'modded' },
+          { partyPlayers: 3, partySingleCopy: true },
+          { partyConnection: 'lan' },
+          { partyCrossplay: true },
+        ]) expect(await party(params)).toMatchObject({ total: 0, items: [] });
+        await call('anon', 'GET', '/api/catalog', 400, { params: { partyPlayers: 1 } });
+        await call('anon', 'GET', '/api/catalog', 400, { params: { partyMode: 'unknown' } });
         expect((await get('bot', '/api/game-lookup', { params: { appId: 201 } })).game)
           .toMatchObject({ id: alpha.id, name: alpha.name, matchedAppId: 201, bestOffer: { store: 'GOG', price: { final: 999 } } });
         const selected = await get('anon', '/api/Games/{appid}', { path: { appid: 201 } });
@@ -459,13 +476,24 @@ test.describe('Every registered HTTP endpoint', () => {
       const b = await add('B', 'Jordan', 10);
       const c = await add('C', 'ALEX', 20);
       const d = await add('D', 'Sam', 40, secondSteamId);
+      await call('admin', 'POST', '/api/Games/by-id/{id}/party-play', 204, {
+        path: { id: b.id },
+        body: { expectedRevision: b.editRevision, partyPlay: { solo: true, singleCopy: false } },
+      });
       await merge(b, a);
       await merge(d, c);
+      const unverified = await search(title, { partyMode: 'unverified' });
+      expect(unverified).toMatchObject({ total: 1, items: [{ id: c.id }] });
       const before = await search();
       expect(before).toMatchObject({ total: 2, items: [
         { id: a.id, editionCount: 1, manualOwnerNames: ['Alex', 'Jordan'] },
         { id: c.id, editionCount: 1, manualOwnerNames: ['ALEX', 'Sam'] },
       ] });
+      // Compare totals across the editions, including manually recorded minutes.
+      for (const descending of [true, false]) {
+        const ordered = await search(title, { sort: 'playtime', descending });
+        expect(ordered.items.map(game => game.id)).toEqual(descending ? [c.id, a.id] : [a.id, c.id]);
+      }
       expect(await merge(c, a)).toMatchObject({ owners: 5, minutes: 75 });
       const combined = await search(d.name, { owners: secondSteamId, multiOwner: true });
       expect(combined).toMatchObject({ total: 1, items: [{
@@ -497,6 +525,10 @@ test.describe('Every registered HTTP endpoint', () => {
     const next = await get('anon', '/api/catalog', { params: { page: 2, includeTotal: false } });
     expect(next).toMatchObject({ total: null, unfilteredTotal: null, hasMore: false });
     expect(next.items).toHaveLength(9);
+    const byPlaytime = await get('anon', '/api/catalog', { params: { sort: 'playtime' } });
+    expect(byPlaytime.items[0].appid).toBe(200);
+    const leastPlayed = await get('anon', '/api/catalog', { params: { sort: 'playtime', descending: false } });
+    expect(leastPlayed.items.some(game => game.appid === 200)).toBe(false);
     expect(new Set([...page.items, ...next.items].map(item => item.id)).size).toBe(57);
     const byPrice = await get('anon', '/api/catalog', {
       params: { sort: 'price', descending: false, search: 'Fixture', onlyOnSale: true },
@@ -603,6 +635,87 @@ test.describe('Every registered HTTP endpoint', () => {
     await post('admin', mappingRoute, { ...rejectedLink, discordId: '' });
     await post('admin', mappingRoute, { ...rejectedLink, steamId: '76561198000000090', discordId: '' });
     expect((await get('bot', '/api/Games/get-all-usernames')).filter(row => row.discordId === discordId)).toHaveLength(1);
+  });
+
+  test('alternate Steam accounts combine ownership and playtime until unlinked', async () => {
+    const alternate = '76561198000000091';
+    const primaryRoute = '/api/Games/accounts/{steamId}/primary';
+    const path = { steamId: alternate };
+    const link = { primarySteamId: firstSteamId };
+    const unlink = () => call('admin', 'PUT', primaryRoute, 204, { path, body: { primarySteamId: null } });
+    const detail = '/api/Games/by-id/{id}';
+    const titles = [];
+    let linked = false;
+
+    async function create(name, owners) {
+      const multipart = { Name: name, Platform: 'GOG' };
+      owners.forEach(([steamId, minutes], index) => {
+        multipart[`Owners[${index}].SteamId`] = steamId;
+        multipart[`Owners[${index}].PlaytimeMinutes`] = String(minutes);
+      });
+      const game = await (await call('admin', 'POST', '/api/Games/manual', 201, { multipart })).json();
+      titles.push(game.id);
+      return game;
+    }
+
+    await post('admin', '/api/Games/add-or-update-user-mapping', { steamId: alternate, username: 'Fixture alt' });
+    await call('member', 'PUT', primaryRoute, 403, { path, body: link });
+    await call('admin', 'PUT', primaryRoute, 400, { path, body: link, csrf: false });
+    await call('admin', 'PUT', primaryRoute, 400, { path, body: { primarySteamId: alternate } });
+    const combined = await create('Alternate account rollup fixture', [[firstSteamId, 30], [alternate, 75]]);
+    try {
+      const shared = await create('Alternate-only multiplayer fixture', [[alternate, 5], [secondSteamId, 25]]);
+      await call('admin', 'POST', detail + '/party-play', 204, {
+        path: { id: shared.id }, body: { expectedRevision: shared.editRevision,
+          partyPlay: { minPlayers: 2, maxPlayers: 2, stores: ['GOG'] } },
+      });
+      const read = () => get('anon', detail, { path: { id: combined.id } });
+      const multiOwner = () => get('anon', '/api/catalog', { params: { search: combined.name, multiOwner: true } });
+      const roster = { participants: [firstDiscordId, secondDiscordId], discordIds: true };
+      const voice = () => post('bot', '/api/game-lookup/shared', { ...roster, store: 'GOG' });
+      expect((await multiOwner()).total).toBe(1);
+      expect((await voice()).games.some(game => game.id === shared.id)).toBe(false);
+
+      await call('admin', 'PUT', primaryRoute, 204, { path, body: link });
+      linked = true;
+      await call('admin', 'PUT', primaryRoute, 400, { path, body: {} });
+      expect(await get('admin', '/api/Games/get-all-usernames')).toContainEqual(expect.objectContaining({
+        steamId: alternate, primarySteamId: firstSteamId,
+      }));
+      const ownerOptions = await get('anon', '/api/catalog/owners');
+      expect(ownerOptions.some(owner => owner.steamId === alternate)).toBe(false);
+      const game = await read();
+      expect(game.ownedBy.steamId).toEqual([firstSteamId]);
+      expect(Object.keys(game.playtimeByUser)).toEqual([firstSteamId]);
+      expect(game).toMatchObject({ totalPlaytimeMinutes: 105, playtimeByUser: { [firstSteamId]: { playtime_forever: 105 } } });
+      const lookup = await get('bot', '/api/game-lookup', { params: { name: combined.name } });
+      expect(lookup.game.ownedBy.steamId).toEqual([firstSteamId]);
+      expect(lookup.ownerLabels).toEqual({ [firstSteamId]: 'First fixture player' });
+      expect((await multiOwner()).total).toBe(0);
+      const filtered = await get('anon', '/api/catalog', { params: { search: shared.name, owners: [firstSteamId, alternate] } });
+      expect(filtered.items.map(game => game.id)).toEqual([shared.id]);
+
+      const party = await voice();
+      expect(party).toMatchObject({ partySize: 2, unresolved: [] });
+      expect(party.users.map(user => user.steamId).toSorted()).toEqual([firstSteamId, secondSteamId]);
+      const match = party.games.find(game => game.id === shared.id);
+      expect(match?.ownerSteamIds.toSorted()).toEqual([firstSteamId, secondSteamId]);
+      const duplicates = await post('bot', '/api/game-lookup/shared', { participants: [firstSteamId, alternate] });
+      expect(duplicates).toMatchObject({ partySize: 1, unresolved: [], games: [] });
+
+      await unlink();
+      linked = false;
+      const restored = await read();
+      expect(restored.ownedBy.steamId.toSorted()).toEqual([firstSteamId, alternate]);
+      expect(restored).toMatchObject({ totalPlaytimeMinutes: 105, playtimeByUser: {
+        [firstSteamId]: { playtime_forever: 30 }, [alternate]: { playtime_forever: 75 },
+      } });
+      expect((await multiOwner()).total).toBe(1);
+      expect((await voice()).games.some(game => game.id === shared.id)).toBe(false);
+    } finally {
+      if (linked) await unlink();
+      for (const id of titles) await call('admin', 'DELETE', detail, 204, { path: { id } });
+    }
   });
 
   test('wishlist overlap uses synced lists and delivers one private alert per eligible price', async () => {

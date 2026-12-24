@@ -4,7 +4,8 @@ import { restrictNetwork, signIn } from './support.mjs';
 
 const sizes = [
   [320, 568, 1], [390, 844, 1], [600, 900, 2], [768, 1024, 2], [820, 1180, 2],
-  [1024, 1366, 2], [1024, 768, 4], [1280, 800, 4], [1440, 900, 6], [1920, 1080, 6],
+  [1024, 1366, 2], [1024, 768, 4], [1280, 800, 4], [1440, 900, 6],
+  [1919, 1080, 6], [1920, 1080, 6], [2560, 1440, 6],
 ];
 const root = '/artifacts/layouts';
 test.beforeEach(async ({ context }) => {
@@ -14,10 +15,19 @@ test.beforeEach(async ({ context }) => {
 
 async function check(page, name, width, height, columns) {
   await page.setViewportSize({ width, height });
+  // WebKit can exclude the vertical scrollbar from the width used by media queries.
+  const scrollbar = await page.evaluate(() =>
+    matchMedia(`(width: ${innerWidth}px)`).matches ? 0 : innerWidth - document.documentElement.clientWidth);
+  if (scrollbar) await page.setViewportSize({ width: width + scrollbar, height });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const result = await page.evaluate(() => ({
-    width: innerWidth, height: innerHeight,
-    overflow: document.documentElement.scrollWidth - innerWidth,
+    width: matchMedia(`(width: ${innerWidth}px)`).matches ? innerWidth : document.documentElement.clientWidth,
+    height: innerHeight,
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    margins: [...document.querySelectorAll('.site-bar, main, main .profile')].map(el => {
+      const { left, right } = el.getBoundingClientRect();
+      return [left, document.documentElement.clientWidth - right];
+    }),
     clipped: [...document.querySelectorAll('.panel,.game-card,.table-wrap,fieldset,legend,button,.section-heading,h1,h2,.library-results,main nav')]
       .filter(el => el.clientWidth > 0 && el.scrollWidth - el.clientWidth > 2)
       .map(el => [el.className, el.innerText.slice(0, 50), el.scrollWidth, el.clientWidth]),
@@ -33,6 +43,11 @@ async function check(page, name, width, height, columns) {
   expect.soft(result.clipped, label).toEqual([]);
   expect.soft(result.body).toBe('16px');
   if (columns) expect.soft(result.columns, label).toBe(columns);
+  if (width >= 1920 || columns) {
+    const margin = width >= 1920 ? 64 : 16;
+    const edges = [margin, margin];
+    expect.soft(result.margins, label).toEqual(name === 'profile' ? [edges, edges, edges] : [edges, edges]);
+  }
   return result;
 }
 
@@ -82,15 +97,12 @@ test('responsive grid, long names, populated account and quote tables, profile a
   await page.goto('/quotes');
   await expect(page.locator('.quote-grid article').first()).toBeVisible();
   metrics.quoteGrid = [];
-  for (const [width, height, columns] of [...sizes, [2560, 1440, 6]]) {
+  for (const [width, height, columns] of sizes) {
     metrics.quoteGrid.push(await check(page, 'quote-grid', width, height, columns));
-    if (width >= 1920) {
-      const shell = await page.locator('main').boundingBox();
-      expect(shell.x).toBe(16);
-      expect(shell.width).toBe(width - 32);
-    }
   }
-  expect(metrics.games.at(-1).cardWidth).toBeGreaterThan(metrics.games.at(-2).cardWidth);
+  const cardWidth = width => metrics.games.find(size => size.width === width).cardWidth;
+  expect(cardWidth(1920)).toBeGreaterThan(cardWidth(1440));
+  expect(cardWidth(2560)).toBeGreaterThan(cardWidth(1920));
   for (const [name, path, ready] of [
     ['detail', '/games/200', () => page.getByRole('heading', { name: long })],
     ['accounts', '/admin?section=accounts', () => page.getByRole('button', { name: 'Edit First fixture player' })],
@@ -113,6 +125,16 @@ test('responsive grid, long names, populated account and quote tables, profile a
   await writeFile(root + '/measurements.json', JSON.stringify(metrics, null, 2));
 });
 
+test('wide desktop pages align their header and content at both edges', async ({ page }) => {
+  await signIn(page, 'admin');
+  for (const [name, path] of [['home', '/'], ['game-night', '/game-night'], ['wishlists', '/wishlists'], ['brackets', '/brackets']]) {
+    await page.goto(path);
+    await expect(page.locator('main h1')).toBeVisible();
+    await check(page, name, 1920, 1080);
+    await check(page, name, 2560, 1440);
+  }
+});
+
 test('owner and shared facet triggers retain highlight after close, Back, reload and reset', async ({ page }) => {
   await page.goto('/games?page=1');
   await expect(page.locator('.games-grid .game-card')).toHaveCount(48);
@@ -121,12 +143,23 @@ test('owner and shared facet triggers retain highlight after close, Back, reload
   }
   const control = name => page.getByRole('button', { name, exact: true });
   await control('All Owners').click();
-  await page.getByRole('menuitemcheckbox', { name: 'First fixture player' }).click();
-  await page.keyboard.press('Escape');
-  await expect(control('Owners (1)')).toHaveAttribute('data-active', 'true');
-  await control('Owners (1)').click();
+  const searchOwners = page.getByRole('searchbox', { name: 'Search Owners', exact: true });
+  await expect(searchOwners).toBeFocused();
+  await searchOwners.fill('NoSuchOwner');
+  await expect(page.getByText('No matching options.')).toBeVisible();
+  await searchOwners.fill('FIRST');
+  const first = page.getByRole('menuitemcheckbox', { name: 'First fixture player' });
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Second fixture player' })).toHaveCount(0);
+  await searchOwners.press('ArrowDown');
+  await expect(first).toBeFocused();
+  await first.press('Enter');
+  await expect(first).toHaveAttribute('aria-checked', 'true');
+  await searchOwners.fill('SECOND');
   await page.getByRole('menuitemcheckbox', { name: 'Second fixture player' }).click();
+  await searchOwners.clear();
+  await expect(first).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Escape');
+  await expect(control('Owners (2)')).toBeFocused();
   await control('All Tags').click();
   await page.getByRole('menuitemcheckbox', { name: 'Action' }).click();
   await page.keyboard.press('Escape');

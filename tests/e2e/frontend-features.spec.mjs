@@ -298,6 +298,14 @@ test('home changes from sign-in prompt to daily quote and keeps configured commu
   await expect(page.getByRole('link', { name: /Calendar/ })).toHaveAttribute('href', 'https://fixtures/calendar');
   await signIn(page, 'member');
   await expect(page.getByText(/Legacy archive|Bot-captured fixture|Seed quote \d{2}/)).toBeVisible();
+  const response = await page.request.get('/api/Quotes/daily');
+  await expect(response).toBeOK();
+  const quote = await response.json();
+  await expect(page.locator('.daily')).toContainText('Logged By: ' + quote.submitter);
+  const timestamp = page.locator('.daily time');
+  await expect(timestamp).toHaveAttribute('datetime', quote.timestamp);
+  await expect(timestamp).toHaveText(/\d+\/\d+\/\d{4} \d+:\d{2} [AP]M/);
+  if (quote.channelName) await expect(page.locator('.daily')).toContainText('#' + quote.channelName);
   await page.goto('/profile');
   await expect(page.getByText('member@example.test')).toBeVisible();
   const signedOut = page.waitForResponse(response =>
@@ -319,10 +327,14 @@ test('quote controls and long facet labels stay inside the sidebar', async ({ pa
   await page.goto('/quotes');
   const sidebar = page.getByRole('complementary');
   await sidebar.getByRole('button', { name: 'All Quotees' }).click();
+  const searchQuotees = sidebar.getByRole('searchbox', { name: 'Search Quotees', exact: true });
+  await searchQuotees.fill('discorddisplayname');
+  await expect(sidebar.getByRole('menuitemcheckbox', { name: 'Alice' })).toHaveCount(0);
   const option = sidebar.getByRole('menuitemcheckbox', { name: longName });
   await expect(option).toBeVisible();
   const bounds = await sidebar.boundingBox();
-  for (const control of [sidebar.getByRole('searchbox'), sidebar.getByRole('button', { name: 'All Quotees' }), option]) {
+  for (const control of [sidebar.getByRole('searchbox', { name: 'Search Quotes', exact: true }), searchQuotees,
+    sidebar.getByRole('button', { name: 'All Quotees' }), option]) {
     const box = await control.boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(bounds.x);
     expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
