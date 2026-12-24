@@ -1,6 +1,6 @@
 import { expect, request } from '@playwright/test';
 
-export const app = process.env.NERDHUB_E2E_URL ?? 'https://app:8443';
+export const app = process.env.NERDHUB_E2E_URL ?? 'https://app.nerdhub.test:8443';
 export const production = process.env.NERDHUB_E2E_PRODUCTION_URL ?? 'https://production:8443';
 export const appVersion = process.env.E2E_APP_VERSION ?? 'e2e-build';
 export const identity = 'https://fixtures';
@@ -47,7 +47,7 @@ export async function signIn(page, role) {
   await page.getByRole('button', { name: `Sign in as ${role}` }).click();
   await expect(page).toHaveURL(`${app}/`);
   // Let the layout establish the antiforgery cookie before requesting a token for API calls.
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  await expect(page.locator('#site-nav button').filter({ hasText: /^Sign Out$/ })).toBeAttached();
   const session = await page.request.get('/api/session');
   await expect(session).toBeOK();
   const profile = await session.json();

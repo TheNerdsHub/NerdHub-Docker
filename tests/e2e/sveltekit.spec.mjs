@@ -47,9 +47,9 @@ test('quote archive restores stored facets and groups the results', async ({ pag
   await expect(page.getByRole('tab', { name: 'Kanban' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('tabpanel').getByRole('heading', { name: 'Alice' })).toBeVisible();
   await expect(page.getByRole('tabpanel').getByRole('heading', { name: 'Bob' })).toHaveCount(0);
-  await page.getByRole('group', { name: 'Group quotes' }).getByRole('button', { name: 'Channel' }).click();
+  await page.getByRole('group', { name: 'Group Quotes' }).getByRole('button', { name: 'Channel' }).click();
   await expect(page.getByRole('tabpanel').getByRole('heading', { name: 'lounge' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Delete quote' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Delete Quote' })).toHaveCount(0);
 });
 
 test('clipboard actions and edits to identity mappings work from the owner menu', async ({ page }) => {
@@ -69,13 +69,12 @@ test('clipboard actions and edits to identity mappings work from the owner menu'
   const original = (await before.json()).find(mapping => mapping.steamId === firstSteamId);
   expect(original).toBeTruthy();
   try {
-    await page.goto('/admin');
-    await page.getByRole('button', { name: 'Actions for First fixture player' }).click();
-    await page.getByRole('menuitem', { name: 'Edit Mapping' }).click();
+    await page.goto('/admin?section=accounts');
+    await page.getByRole('button', { name: 'Edit First fixture player' }).click();
     await expect(page.getByLabel('Steam ID', { exact: true })).toHaveValue(firstSteamId);
     await expect(page.getByLabel('Nickname (optional)', { exact: true })).toHaveValue(original.nickname);
     await page.getByLabel('Nickname (optional)', { exact: true }).fill('Edited fixture owner');
-    await page.getByRole('button', { name: 'Save account' }).click();
+    await page.getByRole('button', { name: 'Save Account' }).click();
     await expect(page.getByRole('row').filter({ hasText: 'Edited fixture owner' })).toBeVisible();
     await page.goto('/games/200');
     await expect(page.getByRole('button', { name: 'Actions for Edited fixture owner' })).toBeVisible();

@@ -1,3 +1,5 @@
+import { deflateSync, crc32 } from 'node:zlib';
+import { createServer as createImageServer } from 'node:http';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:https';
@@ -5,7 +7,7 @@ import { createServer } from 'node:https';
 const issuer = 'https://fixtures';
 const clientId = 'nerdhub-e2e';
 const clientSecret = 'fixture-client-secret';
-const callback = 'https://app:8443/signin-oidc';
+const callback = 'https://app.nerdhub.test:8443/signin-oidc';
 const signingKeyId = 'fixture-key';
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const key = { ...publicKey.export({ format: 'jwk' }), kid: signingKeyId, use: 'sig', alg: 'RS256' };
@@ -143,6 +145,7 @@ async function oidc(request, response, url) {
       access_token: randomUUID(),
       id_token: jwt({
         iss: issuer, aud: clientId, sub: `fixture-${entry.account}`, iat: now, exp: now + 300,
+        ...(entry.account === 'member' ? { steam_id: '76561198000000001' } : {}),
         nonce: entry.query.get('nonce'), preferred_username: `fixture-${entry.account}`,
         given_name: 'Test', family_name: entry.account, email: `${entry.account}@example.test`,
       }),
@@ -153,6 +156,20 @@ async function oidc(request, response, url) {
 }
 
 function steamLibrary(response, url) {
+  if (url.searchParams.get('key') === 'fixture-steam-key' && url.pathname.startsWith('/ISteamUserStats/')) {
+    if (url.pathname.endsWith('/GetSchemaForGame/v2/')) {
+      return json(response, { game: { gameName: 'Fixture', availableGameStats: {
+        achievements: [{ name: 'FIRST', displayName: 'First Steps', hidden: 0 }],
+      } } });
+    }
+    if (url.pathname.endsWith('/GetPlayerAchievements/v1/')) {
+      const steamId = url.searchParams.get('steamid');
+      observations.push({ kind: 'achievements', appid: url.searchParams.get('appid'), steamId });
+      return json(response, { playerstats: steamId === '76561198000000001'
+        ? { success: true, achievements: [{ apiname: 'FIRST', achieved: 0 }] }
+        : { success: false } });
+    }
+  }
   if (url.pathname.toLowerCase() !== '/iplayerservice/getownedgames/v1/' ||
       url.searchParams.get('key') !== 'fixture-steam-key') {
     return json(response, { error: 'unexpected_library_request' }, 400);
@@ -193,10 +210,11 @@ function steamStore(response, url) {
   if (!filter && ids[0] === 780104) return json(response, {});
   return json(response, Object.fromEntries(ids.map(id => {
     if (id === 206 && filter) return [id, { success: false }];
-    if (id === 204 && filter) return [id, { success: true, data: { price_overview: {
+    if (id === 204 && filter && !(process.env.E2E_PRICES && ids.length === 1)) return [id, { success: true, data: { price_overview: {
       currency: 'JPY', initial: 1800, final: 1480, discount_percent: 17, final_formatted: '¥1,480',
     } } }];
-    if (!gameNames[id]) return [id, { success: false }];
+    const simulated = process.env.E2E_PRICES && filter && (id === 204 || (id >= 500000 && id < 505000));
+    if (!gameNames[id] && !simulated) return [id, { success: false }];
     const priced = id !== 202 && id !== 203;
     const price = {
       currency: 'USD', initial: 2500, final: id === 200 ? 1500 : 1700, discount_percent: id === 200 ? 40 : 32,
@@ -204,7 +222,7 @@ function steamStore(response, url) {
     };
     if (filter) return [id, { success: true, data: priced ? { price_overview: price } : [] }];
     const data = {
-      steam_appid: id, name: gameNames[id], header_image: 'https://app:8443/TheNerdsLogo.png',
+      steam_appid: id, name: gameNames[id], header_image: 'https://app.nerdhub.test:8443/TheNerdsStill.png',
       short_description: 'Metadata from the Steam fixture.',
       is_free: id === 202, platforms: { windows: true, linux: id === 200 },
       genres: [{ id: '1', description: id === 201 ? 'Adventure' : 'Action' }],
@@ -213,6 +231,7 @@ function steamStore(response, url) {
     };
     if (priced) data.price_overview = price;
     if (id === 200) {
+      data.short_description = 'A cooperative &quot;hide &amp; seek&quot; game.';
       data.detailed_description = '<p>Fixture campaign overview</p>';
       data.pc_requirements = { minimum: '<b>8 GB RAM</b>' };
       data.linux_requirements = { minimum: '64-bit Linux' };
@@ -221,12 +240,40 @@ function steamStore(response, url) {
   })));
 }
 
+// Keep the price benchmark on the isolated Compose network. The fake store
+// accepts the same batch boundaries, region, currency and PC platform as the app.
+async function storeDeals(request, response, url) {
+  if (request.headers['itad-api-key'] !== 'fixture-store-key') return json(response, {}, 401);
+  if (url.pathname === '/service/shops/v1' && url.searchParams.get('country') === 'US') {
+    observations.push({ kind: 'shops' });
+    return json(response, [{ id: 1, title: 'Steam' }]);
+  }
+  if (request.method !== 'POST') return json(response, {}, 400);
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  const ids = JSON.parse(Buffer.concat(chunks).toString());
+  if (!Array.isArray(ids) || !ids.length || ids.length > 200) return json(response, {}, 400);
+  if (url.pathname === '/lookup/id/shop/1/v1') {
+    observations.push({ kind: 'store-lookup', ids });
+    return json(response, Object.fromEntries(ids.map(product =>
+      [product, '00000000-0000-4000-8000-' + product.slice(4).padStart(12, '0')])));
+  }
+  if (url.pathname !== '/games/prices/v3' || url.searchParams.get('country') !== 'US') return json(response, {}, 400);
+  observations.push({ kind: 'store-prices', ids });
+  return json(response, ids.map(id => ({ id, deals: [{
+    shop: { name: 'GOG' }, price: { amountInt: 900, currency: 'USD' },
+    regular: { amountInt: 2500, currency: 'USD' }, cut: 64,
+    platforms: [{ name: 'Windows' }], url: 'https://www.gog.com/game/fixture',
+  }] })));
+}
+
 const server = createServer({
   key: readFileSync('/certs/server.key'),
   cert: readFileSync('/certs/server.pem'),
 }, async (request, response) => {
   try {
     const url = new URL(request.url, `https://${request.headers.host}`);
+    if (process.env.E2E_PRICES && url.hostname === 'api.isthereanydeal.com') return await storeDeals(request, response, url);
     if (url.hostname === 'api.steampowered.com') return steamLibrary(response, url);
     if (url.hostname === 'store.steampowered.com') return steamStore(response, url);
     if (url.hostname !== 'fixtures') return json(response, { error: 'unknown_fixture_host' }, 404);
@@ -243,3 +290,26 @@ const server = createServer({
   }
 });
 server.listen(443, '0.0.0.0');
+
+// Generate a 64px square sample. Tiny sources exercise the converter's PNG fallback.
+function chunk(type, data) {
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const result = Buffer.alloc(body.length + 8);
+  result.writeUInt32BE(data.length);
+  body.copy(result, 4);
+  result.writeUInt32BE(crc32(body), 4 + body.length);
+  return result;
+}
+const cover = Buffer.concat([
+  Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', Buffer.from('00000040000000400802000000', 'hex')),
+  chunk('IDAT', deflateSync(Buffer.alloc(64 * (1 + 64 * 3)))), chunk('IEND', Buffer.alloc(0)),
+]);
+createImageServer((request, response) => {
+  if (request.url === '/cover.png') {
+    response.writeHead(200, { 'Content-Type': 'image/png' });
+    return response.end(cover);
+  }
+  if (request.url !== '/tiny.png') return response.writeHead(404).end();
+  response.writeHead(200, { 'Content-Type': 'image/png' });
+  response.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVQI12N0a9ryn4GBgYGJAQoAJXoCf5fo1zkAAAAASUVORK5CYII=', 'base64'));
+}).listen(8090);

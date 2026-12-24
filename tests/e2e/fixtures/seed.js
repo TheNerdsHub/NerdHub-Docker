@@ -16,7 +16,8 @@ function price(amount, formatted, discount = 0) {
 }
 
 games.games.insertMany([
-  { appid: 200, name: 'Fixture Alpha', shortDescription: 'A cooperative fixture game.',
+  { appid: 200, name: 'Fixture Alpha', priceObservation: { status: 'priced', country: 'us', checkedAt: new Date(), observedAt: new Date() }, shortDescription: 'A cooperative &quot;hide &amp; seek&quot; game.',
+    storefronts: [{ name: 'GOG', productId: 'fixture', url: 'https://www.gog.com/game/fixture', priority: 2 }],
     detailedDescription: '<p>Fixture campaign overview</p>',
     pcRequirements: { minimum: '<b>8 GB RAM</b>' },
     linuxRequirements: { minimum: '64-bit Linux' },
@@ -27,14 +28,18 @@ games.games.insertMany([
     PlaytimeByUser: { [first]: { playtime_forever: 120, rtime_last_played: NumberLong('1712145600'),
       playtime_linux_forever: 45 } } },
   { appid: 201, name: 'Fixture Alpine', genres: [{ description: 'Adventure' }],
-    priceOverview: price(1299, '$12.99'), platforms: { windows: true }, ownedBy: { steamId: [first] } },
-  { appid: 202, name: 'Fixture Free', isFree: true, platforms: { windows: true } },
+    priceOverview: price(1299, '$12.99'), platforms: { windows: true }, ownedBy: { steamId: [first] },
+    usPrices: { checkedAt: date, stale: false, offers: [
+      { store: { name: 'GOG', productId: 'alpine', url: 'https://www.gog.com/game/alpine', priority: 2 },
+        price: price(999, '$9.99', 60), expiry: new Date(Date.now() + 86400000) },
+    ] } },
+  { appid: 202, name: 'Fixture Free', isFree: true, priceObservation: { status: 'free', country: 'us', checkedAt: date, observedAt: date }, platforms: { windows: true }, notes: '   ' },
   { appid: 203, name: 'Fixture Unpriced', priceOverview: price(899, '$8.99', 60) },
   { appid: 204, name: 'Fixture Stale', priceOverview: price(799, '$7.99', 65) },
   { appid: 205, name: 'Fixture Blocklisted', priceOverview: price(1299, '$12.99') }
 ].map(game => ({
   LastModifiedTime: date.toISOString(),
-  headerImage: 'https://app:8443/TheNerdsLogo.png',
+  headerImage: '/TheNerdsStill.png',
   priceObservation: { status: 'priced', country: 'us', checkedAt: date, observedAt: date },
   ...game
 })));
@@ -47,9 +52,17 @@ games.UserMappings.insertMany([
   { _id: first, username: 'FirstPlayer', nickname: 'First fixture player', discordId: '100000000000000001' },
   { _id: second, username: 'SecondPlayer', nickname: 'Second fixture player', discordId: '100000000000000002' }
 ]);
+games.steamWishlists.insertMany([
+  { _id: first, status: 'synced', syncedAt: new Date(),
+    items: [{ appId: 200, priority: 1 }, { appId: 201, priority: 2 }, { appId: 99999, name: 'Not yet in the library', priority: 3 }] },
+  { _id: second, status: 'synced', syncedAt: new Date(), items: [{ appId: 200, priority: 1 }, { appId: 200, priority: 2 }] },
+  { _id: '76561198000000003', status: 'failed', syncedAt: new Date(), items: [{ appId: 200, priority: 1 }] }
+]);
 games.appBlacklist.insertOne({ AppId: 205 });
 
+quotes.quotes.insertOne({ quoteText: 'Legacy archive', quotedPersons: ['Legacy'], submitter: 'Unscoped', timestamp: new Date() });
 quotes.quotes.insertMany(Array.from({ length: 52 }, (_, index) => ({
+  guildId: '200000000000000001',
   quoteText: 'Seed quote ' + String(index).padStart(2, '0'),
   quotedPersons: [index % 2 === 0 ? 'Alice' : 'Bob'],
   submitter: 'Fixture submitter',

@@ -29,7 +29,7 @@ services:
       E2E_APP_VERSION: ${E2E_APP_VERSION:-e2e-build}
 
   mongo:
-    image: mongo:8.0
+    image: ${MONGO_IMAGE:?Missing test database image}
     volumes:
       - data:/data/db
       - ./fixtures/seed.js:/docker-entrypoint-initdb.d/seed.js:ro
@@ -39,7 +39,50 @@ services:
       timeout: 5s
       retries: 40
 
+  imgproxy:
+    image: ${IMGPROXY_IMAGE:?Missing test image converter}
+    environment:
+      # Only this disposable network has a local source fixture.
+      IMGPROXY_ALLOWED_SOURCES: http://fixtures:8090/
+      IMGPROXY_ALLOWED_PROCESSING_OPTIONS: format
+      IMGPROXY_ALLOW_PRIVATE_SOURCE_ADDRESSES: "true"
+      IMGPROXY_MAX_REDIRECTS: "0"
+      IMGPROXY_MAX_SRC_FILE_SIZE: "8388608"
+      IMGPROXY_FORMAT_QUALITY: avif=65
+
+  discord:
+    image: ${E2E_RUN_ID}-discord
+    build:
+      context: ${E2E_DISCORD_CONTEXT}
+      dockerfile: Dockerfile.discordbot
+      args:
+        VERSION: ${E2E_APP_VERSION:-e2e-build}
+    depends_on:
+      app:
+        condition: service_healthy
+    command: ["node", "dist/index.js", "--smoke-test"]
+    environment:
+      API_URL_INTERNAL: https://app:8443
+      NERDHUB_API_TOKEN: fixture-bot-token
+      DISCORD_BOT_TOKEN: never-used
+      NODE_EXTRA_CA_CERTS: /certs/ca.pem
+    volumes:
+      - certificates:/certs:ro
+
+  restore:
+    image: ${MONGO_IMAGE:?Missing test database image}
+    entrypoint: ["bash", "/drill/restore.sh"]
+    network_mode: none
+    volumes:
+      - ./fixtures:/drill:ro
+      - ../../maintenance:/maintenance:ro
+
   app:
+    # WebKit needs a fully qualified test hostname for the browser session.
+    # The existing service name remains available for all internal requests.
+    networks:
+      default:
+        aliases: [app.nerdhub.test]
     image: ${E2E_RUN_ID}-app
     build:
       context: ../..
@@ -54,7 +97,13 @@ services:
         condition: service_healthy
       mongo:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "dotnet", "NerdHub-Backend.dll", "--readiness-probe"]
+      interval: 3s
+      timeout: 7s
+      retries: 10
     environment: &app-environment
+      NERDHUB_PROBE_ORIGIN: https://app:8443
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: https://+:8443
       ASPNETCORE_Kestrel__Certificates__Default__Path: /certs/server.pfx
@@ -87,6 +136,7 @@ services:
     environment:
       <<: *app-environment
       ASPNETCORE_ENVIRONMENT: Production
+      ImageProxy__Url: /images
       Auth__Authority: ""
       Auth__ClientId: ""
       Auth__ClientSecret: ""
@@ -105,14 +155,15 @@ services:
       context: .
       dockerfile: Dockerfile
       additional_contexts:
-        discord: ${E2E_DISCORD_CONTEXT}
+        bot: service:discord
     image: ${E2E_RUN_ID}-tests
     init: true
     shm_size: "512m"
     environment:
-      NERDHUB_E2E_URL: https://app:8443
+      NERDHUB_E2E_URL: https://app.nerdhub.test:8443
       NERDHUB_E2E_PRODUCTION_URL: https://production:8443
       API_URL_INTERNAL: https://app:8443
+      NERDHUB_PUBLIC_URL: https://hub.example.org/community/
       NERDHUB_API_TOKEN: fixture-bot-token
       DISCORD_BOT_TOKEN: fixture-discord-token-never-used-on-the-gateway
       NODE_EXTRA_CA_CERTS: /certs/ca.pem

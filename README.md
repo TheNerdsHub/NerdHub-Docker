@@ -4,20 +4,21 @@ Compose runs the unified ASP.NET Core and SvelteKit app, the Discord gateway bot
 
 ## Fresh Production Install
 
-On a host with Docker Compose and OpenSSL, clone this repository and run setup:
+Use a checkout of NerdHub-Docker on a Linux host with Bash, Docker Compose and OpenSSL. The app, bot, MongoDB and imgproxy default to `latest`. Keep secrets in the separate `.env` file.
 
 ```sh
 git clone https://github.com/TheNerdsHub/NerdHub-Docker.git
 cd NerdHub-Docker
 ./setup.sh
-docker compose up -d --pull always
+docker compose pull
+docker compose up -d --wait
 ```
 
 Setup generates the MongoDB credentials and the shared app and bot API token. It
-prompts for the Discord bot token, an optional Steam Web API key for library
-imports, and OIDC settings if you enable sign-in. It validates the configuration
+prompts for the Discord bot token,
+an optional Steam Web API key and OIDC settings if you enable sign-in. It validates the configuration
 with Compose and saves it to the gitignored `.env` file with owner-only permissions.
-For manual setup, copy `stack.env` to `.env` and fill in the values.
+For manual setup, copy `stack.env` to `.env` and fill in your settings. Follow the [Discord registration guide](https://github.com/TheNerdsHub/NerdHub-Discord#run-and-register-commands) to register the commands.
 
 ## Compose environment options
 
@@ -26,10 +27,10 @@ Compose with `--env-file`.
 
 | Variable | Purpose and default |
 |---|---|
-| `APP_IMAGE` | Unified app image. Defaults to `ghcr.io/thenerdshub/nerdhub-app:latest`. |
-| `DISCORD_IMAGE` | Discord bot image. Defaults to `ghcr.io/thenerdshub/nerdhub-discord:latest`. |
-| `MONGO_IMAGE` | MongoDB image. Defaults to `mongo:latest`. Match the installed version when reusing a volume. |
-| `IMGPROXY_IMAGE` | Image converter image. Defaults to `ghcr.io/imgproxy/imgproxy:latest`. |
+| `APP_IMAGE` | Optional override. Defaults to `ghcr.io/thenerdshub/nerdhub-app:latest`. |
+| `DISCORD_IMAGE` | Optional override. Defaults to `ghcr.io/thenerdshub/nerdhub-discord:latest`. |
+| `MONGO_IMAGE` | Optional override. Defaults to `mongo:latest`. |
+| `IMGPROXY_IMAGE` | Optional override. Defaults to `ghcr.io/imgproxy/imgproxy:latest`. |
 | `APP_BIND` | Host interface for the app. Defaults to `127.0.0.1`. |
 | `APP_PORT` | Host port for the app. Defaults to `9004`. |
 | `BACKEND_MONGO_URI` | Required connection string. Use the Compose hostname `mongo`. |
@@ -67,10 +68,11 @@ The service settings are fixed in `docker-compose.yml`.
 
 ## Initial startup
 
-Images default to `:latest` for a fresh install. The app tag tracks the
-latest published unified release. Before pulling a newer MongoDB image for an
-existing volume, check the version change and follow MongoDB's upgrade procedure.
-See [Existing Deployment](#existing-deployment) for reusing a database.
+MongoDB must pass its health check before the app starts. The app image runs
+`dotnet NerdHub-Backend.dll --readiness-probe` against `/api/Version/ready`.
+Discord starts after the app reports ready. Check `docker compose ps` and test a
+browser request and a private `/check-health` in Discord. Follow the
+[existing deployment steps](#existing-deployment) before reusing a volume.
 
 The app listens at `http://127.0.0.1:9004` by default. For browser sign-in, configure
 the HTTPS ingress and OIDC redirect URI as described under [Existing Deployment](#existing-deployment).
@@ -93,8 +95,8 @@ Keep access limited to trusted networks, especially when OIDC is off.
 ## Browser access
 
 Leave the OIDC settings blank for a trusted private network. Anyone who can reach
-the app can read and delete quotes, edit account mappings, and start updates.
-Use **Admin → Identity Mapping** to associate each Steam ID with a Discord ID.
+the app can read and delete quotes, delete brackets, edit account mappings, and start updates.
+Use **Admin → Accounts** to associate each Steam ID with a Discord ID.
 The bot uses those mappings for shared games. Its API token is independent of OIDC.
 
 To require sign-in, set `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET`
@@ -110,31 +112,41 @@ original scope to remove the retired `/link-steam` command.
 
 ## Local Build
 
-Keep the four NerdHub checkouts side by side, with their usual repository names. With Docker Compose and Buildx installed, copy the values in `stack.env` into an untracked environment file, replace the sample values, then run:
+Keep the four NerdHub checkouts side by side, with their usual repository names. With Docker Compose and Buildx installed, run setup in a local checkout. The override tags the builds as `nerdhub-app:local` and `nerdhub-discord:local`. A normal stack starts a real Discord client. Use the isolated tests below for development with fixtures.
 
 ```sh
-docker compose --env-file /path/to/nerdhub.env -f docker-compose.yml -f compose.local.yml up -d --build
+./setup.sh --local
+docker compose -f docker-compose.yml -f compose.local.yml up -d --build --wait
 ```
 
 The app defaults to `http://127.0.0.1:9004`. The app container uses secure login cookies in production, so configure HTTPS for browser sign-in. For frontend development, Vite proxies `/api` to the backend on port 5172.
 
 ## Existing Deployment
 
-If you run `./setup.sh` for an existing deployment, select the existing-volume option
-and enter the current MongoDB image and credentials. Retain the project name and
-apply the remaining deployment settings below before starting Compose.
+1. Keep the Compose project name, `mongo-data` and `app-keys`. Verify a backup of both `NH-Games` and `NH-Quotes` and check the [game ID prerequisites](https://github.com/TheNerdsHub/NerdHub-Backend#game-identity). The [restore drill](tests/e2e/README.md) exercises disposable data. Test your own recovery separately.
+2. Check MongoDB compatibility with your volume before changing major versions. Keep existing credentials.
+3. Run `./setup.sh` for configuration changes. Blank answers preserve existing settings. Remove any explicit image overrides from `.env` to return to defaults.
+4. If reusing an existing volume without a configuration file, select the existing-volume option in setup and supply its image and credentials. For a specific release, `./setup.sh --release /path/to/release.env` remains optional.
+5. Configure `NERDHUB_PUBLIC_URL` for the intended community. For existing OIDC installations, keep the original provider, administrator subject and proxy settings. The callback is `https://your-nerdhub-host/signin-oidc`. Forward the public Host and HTTPS scheme from the configured trusted proxy.
+6. Run `docker compose config --quiet`, `docker compose pull app discord` and `docker compose up -d --wait --pull never`. Re-register the bot commands in the original scope when command definitions change. Verify the catalog, sign-in if enabled, the quote archive, game lookups and a private health check. Keep the data and key volumes when replacing containers.
 
-1. Retain the current Compose project name so `mongo-data` resolves to the existing volume. Back up and verify the Mongo data, set `MONGO_IMAGE` to the current database version, and confirm the game document IDs satisfy the backend’s [Mongo migration requirements](https://github.com/TheNerdsHub/NerdHub-Backend#game-identity).
-2. Configure `BACKEND_MONGO_URI` with the existing database credentials and the hostname `mongo:27017`. Keep the password and Discord bot token in deployment secrets. Set `NERDHUB_API_TOKEN` to a new random secret used only between the app and bot.
-3. Set `APP_IMAGE` and `DISCORD_IMAGE` to the matching release tags. The unified app workflow builds from explicit backend and frontend refs in this repository's Actions tab. The Discord release must include support for `NERDHUB_API_TOKEN`.
-4. Point the HTTPS ingress at the app port. To enable Authentik, set `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `OIDC_ADMIN_SUBJECT` to the admin account's OIDC subject value. Register `https://your-nerdhub-host/signin-oidc` as the redirect URI. If the ingress terminates TLS, set `APP_TRUSTED_PROXY` to its source IP as seen by Kestrel and forward the public Host and HTTPS scheme.
-5. Validate and start Compose with `docker compose --env-file /path/to/nerdhub.env config --quiet` and `docker compose --env-file /path/to/nerdhub.env up -d --remove-orphans`. Verify library browsing, OIDC login if enabled, admin updates, quote capture, and bot commands. Avoid `down -v` when retaining the database and session keys.
+### Quote archive and optional settings maintenance
+
+The website shows every quote in this installation, including older quotes without a server ID. Use the channel filter to narrow the archive. Discord commands search only the invoking server.
+
+The app selects the newest monitoring configuration per server. If older installations have redundant settings, pause writers and make a verified backup first. Run [maintenance/quote-categories.js](maintenance/quote-categories.js) using an authorized `mongosh` connection with `--file`. The default is a dry run. Review its counts. For an intentional cleanup set `NERDHUB_CATEGORY_APPLY=yes` on that invocation only. It archives and checks each superseded configuration in `NH-Quotes.quote-category-archive` before removing it from the active collection, then builds a unique guild index. A second dry run should show zero redundant settings. This procedure leaves quote text and guild assignments untouched.
 
 The app persists its login encryption keys in `app-keys` and update jobs in MongoDB.
 
 Set any of the optional `COMMUNITY_*_URL` variables in `stack.env` to show those home-page links.
 
-Set `NERDHUB_PUBLIC_URL` in your Compose environment to the address members use to open NerdHub (for example `https://hub.example.org`). The Discord bot uses it to link `/bracket status` embeds to the full bracket.
+Set `NERDHUB_PUBLIC_URL` in your Compose environment to the address members use to open
+NerdHub, such as `https://hub.example.org`, without an `/api` suffix. The Discord bot
+uses it for `/randomgame`, `/getgame`, `/bracket status` and the public endpoint in
+`/check-health`. Requests still use the internal Compose address. With no public URL,
+game titles fall back to Steam when available and health checks omit the internal address.
+See [Discord command and voice permissions](https://github.com/TheNerdsHub/NerdHub-Discord#commands-and-minimum-permissions)
+for channel-level setup.
 
 For IGDB metadata matching in the admin console, set `IGDB_CLIENT_ID` and
 `IGDB_CLIENT_SECRET` in your Compose environment using
@@ -147,6 +159,8 @@ The app uses one Steam Store region for both metadata and bulk price requests. S
 `USD`. Prices are the Store's regional prices. The app makes no exchange-rate requests.
 After deployment, run a price refresh from the Admin page to replace older mixed-currency
 records. Until then, older prices are marked unverified and excluded from price ranking.
+The wishlist inbox pauses delivery after a store region change. Members can review
+their targets in **Wishlists → Price Alerts**. Switching currency requires new targets.
 
 ## End-to-End Tests
 
@@ -167,24 +181,11 @@ Discord bot. It checks the GHCR images tagged `latest` and caches published
 versions for five minutes. The app reads the deployed Discord version on the
 Compose network.
 
-**Publish unified app image** runs on pushes to `main` in this repository. Backend
-and Frontend also dispatch it after their `main` checks pass. These automatic
-releases use the current `main` of Backend, Frontend, and Discord. To release
-specific refs, run the workflow manually from the Actions tab on `main`.
+**Publish the verified app and Discord release** runs on pushes to `main` in this repository. Backend, Frontend and Discord can dispatch it after their checks pass. Configure `NERDHUB_RELEASE_TOKEN` with Actions write access to NerdHub-Docker in each source repository for that dispatch. For private checkouts, give NerdHub-Docker a read-only `NERDHUB_CHECKOUT_TOKEN` for all three repos. Grant this workflow repository write access to **both** GHCR packages, including an existing `nerdhub-discord` package, and allow its release job to create tags and releases.
 
-Set the `NERDHUB_RELEASE_TOKEN` Actions secret in both source repositories to enable
-cross-repository dispatch. Use a fine-grained GitHub token with access to
-`TheNerdsHub/NerdHub-Docker` and **Actions: Read and write** permission on that repository.
+A manual run from the Docker `main` branch accepts `backend_ref`, `frontend_ref` and `discord_ref`. Defaults are `main`. The workflow records the resolved commits and a Central Time version such as `vYYYY.MM.DD.HHMMSS-<run-id>.<attempt>`. The full stack, recovery drill, client contract checks and mobile smoke test must pass. The release job loads both tested archives, verifies both local IDs, test run names and embedded versions before pushing them under the same version. The annotated Git tag and GitHub release asset `release.env` record their registry digests and runtime pins. The promotion workflow updates the two convenience `latest` tags.
 
-After the unit and end-to-end suites pass, the workflow publishes the exact tested
-image to GHCR and tags this repository with the same version. Tags use Central Time
-in the form `vYYYY.MM.DD.HHMMSS-<run-id>.<attempt>`. The Git tag records the
-source commits and image digest. The workflow then sets `latest` to that digest.
-
-On the server, `docker compose up -d --pull always` picks up the latest release.
-To roll back a deployment, set `APP_IMAGE` to a previous verified digest and
-start Compose again. To roll back the shared `latest` tag, run **Promote staged
-app to production** with the verified digest.
+For a server rollback, apply the previous release file using the existing deployment steps, check compatibility with your data, and keep your current database pin. You can also recover the previous configuration from `.env.previous` after reviewing intervening changes. To move the convenience tags, run **Promote a tested release pair** with the earlier release tag. A digest-pinned deployment stays on its selected release until its configuration changes.
 
 The standalone `ghcr.io/thenerdshub/nerdhub-backend` and
 `ghcr.io/thenerdshub/nerdhub-frontend` packages are deprecated. Migrate existing

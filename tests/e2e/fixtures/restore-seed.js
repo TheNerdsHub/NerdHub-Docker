@@ -1,0 +1,23 @@
+{
+  const catalog = db.getSiblingDB('NH-Games');
+  const archive = db.getSiblingDB('NH-Quotes');
+  const target = catalog.games.findOne({ appid: 200 })._id;
+  const source = catalog.games.findOne({ appid: 201 })._id;
+  const image = BinData(0, 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVQI12N0a9ryn4GBgYGJAQoAJXoCf5fo1zkAAAAASUVORK5CYII=');
+  catalog.games.updateOne({ _id: target }, { $set: { manualCover: image, manualCoverContentType: 'image/png' } });
+  catalog.games.createIndex({ appid: 1 }, { unique: true, sparse: true });
+  catalog.gameMerges.insertOne({ _id: 'catalog', parents: { [source.toString()]: target }, revision: NumberLong('1') });
+  catalog.scheduledTasks.insertOne({ _id: 'nightly', task: { kind: 'prices' }, frequency: 'daily', enabled: false });
+  catalog.brackets.insertOne({ _id: 'finals', revision: NumberLong('3'), winners: [1, 2] });
+  catalog.bracketPicks.insertOne({ _id: 'finals:member', bracketId: 'finals', winners: [1, 2] });
+  catalog.memberProfiles.insertOne({ _id: 'member', displayName: 'Example', revision: NumberLong('2') });
+  catalog.priceWatches.insertOne({ _id: 'member', settings: { country: 'us', currency: 'USD',
+    enabled: false, targets: [{ appId: 200, amount: 1500 }] }, inbox: [] });
+  catalog.libraryReviews.insertOne({ _id: 'steam:sample', source: 'Steam', missing: [{ appId: 201 }] });
+  catalog.updateJobs.insertOne({ _id: 'completed', phase: 'Completed', attemptId: 'sample' });
+  catalog.partySuggestions.insertOne({ _id: 'review', gameId: target, summary: 'Two-player mod' });
+  archive.getCollection('quote-categories').insertMany([
+    { guildId: '20001', updatedAt: new Date(1000), categoryId: 'older' },
+    { guildId: '20001', updatedAt: new Date(2000), categoryId: 'newer' },
+  ]);
+}

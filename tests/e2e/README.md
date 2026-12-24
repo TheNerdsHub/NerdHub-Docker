@@ -37,18 +37,38 @@ To run one group while developing:
 ./tests/e2e/run.sh --grep 'regional|currency|pricing'
 ```
 
+To repeat the browser checks on another engine, select one engine per run. Each
+run gets fresh data and separate screenshots. The browser uses the local Compose
+alias `app.nerdhub.test` so WebKit can keep a session on the fixture site.
+
+```sh
+./tests/e2e/run.sh --browser firefox browser.spec.mjs frontend-features.spec.mjs responsive.spec.mjs sveltekit.spec.mjs
+./tests/e2e/run.sh --browser webkit browser.spec.mjs frontend-features.spec.mjs responsive.spec.mjs sveltekit.spec.mjs
+```
+
 A filtered invocation skips the separate MongoDB outage stage. Failures return a nonzero
 exit code and print recent container logs. The runner removes its own containers, volumes,
 and tagged images when it exits. It leaves JUnit reports, failure screenshots, and
 Playwright traces under `test-results/<run-id>/`. Set `E2E_ARTIFACTS` to use a different
 directory. You can open a trace with Playwright's `show-trace` command.
 
-Run **End-to-end tests** from the GitHub Actions tab to run both apps' unit tests and the
-isolated stack for chosen refs without publishing. The expanded frontend scenarios include
-mobile navigation, owner deep links, quote facets, sign-out, and admin jobs.
+## Recovery, performance and release checks
 
-**Publish unified app image** exports the exact app image used by a successful
-full run, including the outage check. The publish job loads that archive and verifies
-the image ID before pushing the versioned image and updating `latest` by digest.
-For private sibling repositories, set the `NERDHUB_CHECKOUT_TOKEN` Actions secret to a
-token with read access to those repositories.
+- Run `./tests/setup.sh` to exercise fresh setup, local builds, release updates, custom overrides, cancellation, redaction and rollback in a temporary directory. It calls Compose config without starting containers.
+- Run `./tests/release.sh` to check the paired release manifest, including rejection of mismatched build versions, project names and local image IDs. This uses a simulated registry and requires Bash and jq.
+- Run `./tests/e2e/run.sh --restore-drill` to seed, dump and restore fixture databases between two temporary MongoDB processes with networking disabled outside the container. The drill compares records and index names, checks the cover and the unique App ID index and runs both dry-run and repeated apply checks for quote configuration cleanup. It never connects to a deployment.
+- Run `./tests/e2e/run.sh --catalog-benchmark` to compare the first catalog page, the same page without a count, and search across 5,057 titles with 0, 1 and 100 merges. The artifacts include timing samples and MongoDB execution plans. This benchmark runs separately from the regular suite.
+- Run `./tests/e2e/run.sh --price-benchmark` to refresh 5,057 fixture records with one worker, simulated Steam and IsThereAnyDeal services, and eight prior offers per generated game. It counts requests, checks write acknowledgements and retries one mismatched currency. Inspect `prices.json` and the before/after memory snapshots. VmHWM is the lifetime peak resident size of the app process in KiB. It includes startup and interactive requests.
+- Run `./tests/e2e/run.sh responsive.spec.mjs` to capture the browser sweep and verify actions, widths, keyboard focus, orientation, and simulated zoom. See `layouts/` in the output. The light-theme zoom case uses the CSS viewport and device pixel ratio corresponding to 200% zoom.
+- Run `./tests/e2e/run.sh deployment.spec.mjs` to check the bot image in offline startup mode, deliberate version mismatch, recovery, image conversion and readiness. The full run includes these checks and separately stops its own MongoDB instance to test loss of readiness.
+
+For an end-to-end contract check with dependencies installed in both TypeScript checkouts, use a fresh artifact directory. The checker compares real catalog, detail, merged edition, modded party, wishlist and bot responses to both clients.
+
+```sh
+E2E_ARTIFACTS=test-results/contracts ./tests/e2e/run.sh api.spec.mjs contracts.spec.mjs
+node tests/check-contracts.mjs test-results/contracts/contracts.json
+```
+
+**End-to-end tests** in Actions runs the unit tests, isolated stack, contract checks and a one-round mobile smoke test with chosen refs. For private siblings set the Docker repository's `NERDHUB_CHECKOUT_TOKEN` to a token with read access to those repositories.
+
+**Publish the verified app and Discord release** sets `E2E_APP_VERSION` and `E2E_APP_ARCHIVE` for a full run. The runner saves `app.tar.gz`, `discord.tar.gz`, their `.image` ID files and `runtime.env` beside the specified app archive. A filtered run cannot export a release. The publish job checks the tested IDs and runtime pins before recording the two registry digests. See the [rollout guide](../../README.md#publishing-and-rollout).

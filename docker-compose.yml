@@ -29,6 +29,12 @@ services:
       Community__FileShare: ${COMMUNITY_FILE_SHARE_URL:-}
       Community__KnowledgeBase: ${COMMUNITY_KNOWLEDGE_BASE_URL:-}
       Community__BracketMaker: ${COMMUNITY_BRACKET_MAKER_URL:-}
+    healthcheck:
+      test: ["CMD", "dotnet", "NerdHub-Backend.dll", "--readiness-probe"]
+      interval: 15s
+      start_period: 20s
+      timeout: 7s
+      retries: 5
     volumes:
       - app-keys:/app/keys
 
@@ -36,7 +42,8 @@ services:
     image: ${DISCORD_IMAGE:-ghcr.io/thenerdshub/nerdhub-discord:latest}
     restart: unless-stopped
     depends_on:
-      - app
+      app:
+        condition: service_healthy
     environment:
       API_URL_INTERNAL: http://app:8080
       NERDHUB_PUBLIC_URL: ${NERDHUB_PUBLIC_URL:-}

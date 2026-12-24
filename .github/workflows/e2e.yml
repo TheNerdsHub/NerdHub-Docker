@@ -27,7 +27,7 @@ on:
         required: true
         type: string
       export_image:
-        description: Export the exact container image used by the end-to-end tests
+        description: Export the exact app and bot images used by the end-to-end tests
         type: boolean
         default: false
     outputs:
@@ -80,6 +80,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Verify setup and deployment defaults
+        run: |
+          ./tests/setup.sh
+          ./tests/release.sh
       - name: Run backend tests
         run: dotnet test source-backend/NerdHub-Backend.sln --configuration Release
       - uses: actions/setup-node@v5
@@ -100,6 +104,7 @@ jobs:
         run: |
           npm ci
           npm test
+          npm run lint
       - name: Identify the checked-out release
         if: inputs.export_image
         id: version
@@ -121,7 +126,20 @@ jobs:
           E2E_DISCORD_CONTEXT: source-discord
           E2E_ARTIFACTS: test-results/ci
         run: ./tests/e2e/run.sh
-      - name: Upload the verified app image
+      - name: Check live fixture data against both TypeScript clients
+        env:
+          E2E_FRONTEND_CONTEXT: source-frontend
+          E2E_DISCORD_CONTEXT: source-discord
+        run: node tests/check-contracts.mjs test-results/ci/contracts.json
+      - name: Check mobile catalog, search and Back navigation
+        env:
+          E2E_BACKEND_CONTEXT: source-backend
+          E2E_FRONTEND_CONTEXT: source-frontend
+          E2E_DISCORD_CONTEXT: source-discord
+          E2E_ARTIFACTS: test-results/ci/mobile
+          BENCH_RUNS: 1
+        run: ./tests/mobile-benchmark/run.sh
+      - name: Upload the verified app and bot images
         if: inputs.export_image
         uses: actions/upload-artifact@v4
         with:

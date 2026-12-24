@@ -1,0 +1,15 @@
+# Enabled only for the isolated price benchmark. Never use deployment keys.
+services:
+  fixtures:
+    environment:
+      E2E_PRICES: "1"
+    networks:
+      default:
+        aliases:
+          - api.isthereanydeal.com
+  app:
+    environment:
+      Itad__ApiKey: fixture-store-key
+  tests:
+    environment:
+      E2E_PRICES: "1"

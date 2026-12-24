@@ -1,5 +1,6 @@
 services:
   app:
+    image: nerdhub-app:local
     build:
       context: .
       dockerfile: Dockerfile.app
@@ -10,6 +11,9 @@ services:
         VERSION: local
 
   discord:
+    image: nerdhub-discord:local
     build:
       context: ../NerdHub-Discord
       dockerfile: Dockerfile.discordbot
+      args:
+        VERSION: local

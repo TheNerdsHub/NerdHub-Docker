@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
 import {
   app, appVersion, production, identity, botToken, firstSteamId, secondSteamId, firstDiscordId, secondDiscordId,
   client, coverPng, query, restrictNetwork, signIn, waitForApp,
@@ -108,7 +109,16 @@ test.describe('Every registered HTTP endpoint', () => {
     const script = await call('anon', 'GET', asset, 200, { headers: { 'Accept-Encoding': 'gzip' } });
     expect(script.headers()['cache-control']).toContain('immutable');
     expect(script.headers()['content-encoding']).toBe('gzip');
-    await call('anon', 'GET', '/config.js', 200);
+    const brotli = await call('anon', 'GET', asset, 200, { headers: { 'Accept-Encoding': 'br' } });
+    expect(brotli.headers()['content-encoding']).toBe('br');
+    expect(brotli.headers()['cache-control']).toContain('immutable');
+    expect(await brotli.text()).toBe(await script.text());
+    const raw = await call('anon', 'GET', asset, 200, { headers: { 'Accept-Encoding': 'identity' } });
+    expect(raw.headers()['content-encoding']).toBeUndefined();
+    expect(await raw.text()).toBe(await script.text());
+    const config = await call('anon', 'GET', '/config.js', 200);
+    expect(await config.text()).toContain('window.__IMGPROXY_URL__ =');
+    expect(config.headers()['cache-control']).toBe('no-cache');
     await call('anon', 'GET', '/missing-file.js', 404);
     await call('anon', 'GET', '/api/unknown', 404);
 
@@ -158,6 +168,7 @@ test.describe('Every registered HTTP endpoint', () => {
       })).items).toContainEqual(expect.objectContaining({ id: game.id, manualOwnerNames: ['Local player'] }));
       expect(await get('anon', detail, { path })).toMatchObject({
         id: game.id, manualOwners: [{ name: 'Local player', playtimeMinutes: 45 }],
+        ownerPlatforms: { [firstSteamId]: ['Arcade'] },
       });
       const image = await call('anon', 'GET', cover, 200, { path });
       expect(image.headers()['content-type']).toBe('image/webp');
@@ -218,16 +229,20 @@ test.describe('Every registered HTTP endpoint', () => {
       await call('admin', 'DELETE', detail, 204, { path: { id: other.id } });
 
       const title = detail + '/title';
-      const body = { name: '$Cleaned Playnite title' };
+      const body = { name: '$Cleaned Playnite title', expectedRevision: game.editRevision };
       await call('member', 'POST', title, 403, { path, body });
       await call('admin', 'POST', title, 204, { path, body });
       const details = detail + '/details';
-      const edit = { shortDescription: 'Edited Playnite description', notes: 'Private catalog fixture' };
-      await call('member', 'POST', details, 403, { path, body: edit });
-      await call('admin', 'POST', details, 204, { path, body: edit });
+      const edit = {
+        shortDescription: 'Edited Playnite description', notes: 'Private catalog fixture',
+        ownerLinks: [{ steamId: secondSteamId, platform: 'Epic Games Store' }],
+      };
+      await call('member', 'POST', details, 403, { path, body: { ...edit, expectedRevision: game.editRevision + 1 } });
+      await call('admin', 'POST', details, 204, { path, body: { ...edit, expectedRevision: game.editRevision + 1 } });
       await call('admin', 'POST', route, 200, { multipart });
       expect(await get('anon', detail, { path })).toMatchObject({
         name: body.name, librarySource: 'GOG', totalPlaytimeMinutes: 120, ...edit,
+        ownerPlatforms: { [firstSteamId]: ['GOG'], [secondSteamId]: ['Epic Games Store', 'GOG'] },
       });
     } finally {
       await call('admin', 'DELETE', detail, 204, { path });
@@ -251,6 +266,9 @@ test.describe('Every registered HTTP endpoint', () => {
     const before = await game();
     try {
       expect(before.playtimeByUser[firstSteamId].playtime_forever).toBe(90);
+      const edit = async ownerLinks => call('admin', 'POST', '/api/Games/by-id/{id}/details', 204,
+        { path: { id: before.id }, body: { ownerLinks, expectedRevision: (await game()).editRevision } });
+      await edit([{ steamId: secondSteamId, platform: 'Epic' }, { steamId: firstSteamId, platform: 'GOG' }]);
       const job = await post('admin', '/api/update-jobs', {
         kind: 'libraries', steamIds: [firstSteamId], appIds: [206],
       }, 202);
@@ -258,11 +276,216 @@ test.describe('Every registered HTTP endpoint', () => {
       expect(await game()).toMatchObject({
         id: before.id, name: 'Fixture Imported',
         playtimeByUser: { [firstSteamId]: { playtime_forever: 125 } },
+        ownerPlatforms: { [firstSteamId]: ['GOG', 'Steam'], [secondSteamId]: ['Epic'] },
       });
+      const stats = await get('anon', '/api/Games/{appId}/playtime', { path: { appId: 206 } });
+      expect(stats.owner_platforms).toEqual({ [firstSteamId]: ['GOG', 'Steam'], [secondSteamId]: ['Epic'] });
+      expect(stats.total_playtime_minutes).toBe(125);
+      const progress = await get('member', '/api/steam/games/{appId}/achievement-progress', { path: { appId: 206 } });
+      expect(progress).toEqual([expect.objectContaining({ steamId: firstSteamId, status: 'synced', unlocks: [] })]);
+      const trace = await (await actors.anon.api.get(`${identity}/observations`)).json();
+      expect(trace.filter(entry => entry.kind === 'achievements' && entry.appid === '206'))
+        .toEqual([{ kind: 'achievements', appid: '206', steamId: firstSteamId }]);
+      await call('admin', 'POST', '/api/Games/by-id/{id}/party-play', 204, {
+        path: { id: before.id }, body: { expectedRevision: (await game()).editRevision, partyPlay: { minPlayers: 2, maxPlayers: 2, singleCopy: false, stores: ['Steam', 'Epic'] } },
+      });
+      const shared = async () => (await post('bot', '/api/game-lookup/shared', {
+        participants: [firstDiscordId, secondDiscordId], discordIds: true, maxBuyers: 0,
+      })).games.map(game => game.appid);
+      expect(await shared()).toContain(206);
+      await edit([]);
+      expect(await shared()).not.toContain(206);
+      expect((await game()).ownedBy.steamId).toEqual([firstSteamId]);
       await upload(9000);
       expect((await game()).playtimeByUser[firstSteamId].playtime_forever).toBe(125);
     } finally {
       await call('admin', 'DELETE', '/api/Games/{appid}', 204, { path: { appid: 206 } });
+    }
+  });
+
+  test('named owners accumulate and stale editor submissions conflict', async () => {
+    const game = { Name: 'Manual ownership test', Platform: 'PC' };
+    const library = { LibrarySource: 'GOG', LibraryGameId: 'e2e-named-owner' };
+    const add = async (name, minutes, target = library) => (await call('admin', 'POST', '/api/Games/manual', 200, {
+      multipart: {
+        ...game, ...target, 'Owners[0].Name': name,
+        ...(minutes === undefined ? {} : { 'Owners[0].PlaytimeMinutes': String(minutes) }),
+      },
+    })).json();
+    const { id } = await add('Alice', 90);
+    const path = { id };
+    const detail = '/api/Games/by-id/{id}';
+    const read = () => get('admin', detail, { path });
+    try {
+      await add('Bob', 15);
+      await add(' bOB ', 15, { ExistingGameId: id });
+      await add('ALICE');
+      const before = await read();
+      expect(before.manualOwners).toEqual([{ name: 'Alice', playtimeMinutes: 90 }, { name: 'Bob', playtimeMinutes: 15 }]);
+      expect(before.totalPlaytimeMinutes).toBe(105);
+      const expectedRevision = before.editRevision;
+      const link = platform => ({ steamId: firstSteamId, platform });
+      const edit = (platform, status) => call('admin', 'POST', detail + '/details', status,
+        { path, body: { expectedRevision, ownerLinks: [link(platform)] } });
+      await edit('Xbox', 204);
+      await edit('GOG', 409);
+      await call('admin', 'POST', detail + '/title', 409, { path, body: { expectedRevision, name: 'Stale title' } });
+      await call('admin', 'POST', detail + '/party-play', 409, { path, body: { expectedRevision, partyPlay: null } });
+      expect(await read()).toMatchObject({ name: game.Name, ownerLinks: [link('Xbox')], editRevision: expectedRevision + 1 });
+      await call('admin', 'POST', detail + '/details', 204,
+        { path, body: { expectedRevision: expectedRevision + 1, removeNamedOwners: ['Bob'] } });
+      expect(await read()).toMatchObject({ totalPlaytimeMinutes: 90, manualOwners: [{ name: 'Alice', playtimeMinutes: 90 }] });
+    } finally {
+      await call('admin', 'DELETE', detail, 204, { path });
+    }
+  });
+
+  test('merge preview, mod-only play, canonical lookup and undo share one catalog', async () => {
+    const alpha = await get('admin', '/api/Games/{appid}', { path: { appid: 200 } });
+    const alias = await get('admin', '/api/Games/{appid}', { path: { appid: 201 } });
+    const pair = { sourceId: alias.id, targetId: alpha.id };
+    await call('member', 'POST', '/api/Games/merge-preview', 403, { body: [pair] });
+    const preview = await post('admin', '/api/Games/merge-preview', [pair]);
+    expect(preview.titles[0]).toMatchObject({ name: alpha.name, owners: 2, minutes: 120 });
+    const path = { id: alias.id };
+    const settings = '/api/Games/by-id/{id}/party-play';
+    await call('admin', 'POST', settings, 204, { path, body: { expectedRevision: alias.editRevision,
+      partyPlay: { singleCopy: true, mod: { minPlayers: 2, maxPlayers: 2, name: 'Twin', allPlayers: false } } } });
+    const matches = async mods => (await post('bot', '/api/game-lookup/shared', {
+      participants: [firstSteamId, secondSteamId], mods,
+    })).games;
+    try {
+      expect((await matches('only')).find(game => game.id === alias.id)).toMatchObject({
+        mode: { mod: { name: 'Twin' } }, hostSteamId: firstSteamId,
+      });
+      expect((await matches('off')).some(game => game.id === alias.id)).toBeFalsy();
+      await call('admin', 'POST', '/api/Games/merge', 204, { body: { ...pair, expectedRevision: preview.revision } });
+      const history = await get('admin', '/api/Games/merge-history');
+      const undo = { expectedRevision: history.revision, revision: history.items[0].revision };
+      try {
+        expect(history.items[0]).toMatchObject({ source: alias.name, target: alpha.name, canUndo: true });
+        expect((await get('bot', '/api/game-lookup', { params: { appId: 201 } })).game)
+          .toMatchObject({ id: alpha.id, name: alpha.name, matchedAppId: 201, bestOffer: { store: 'GOG', price: { final: 999 } } });
+        const selected = await get('anon', '/api/Games/{appid}', { path: { appid: 201 } });
+        expect(selected).toMatchObject({ id: alpha.id, matchedAppId: 201, appid: 200,
+          steamOffer: { price: { final: 1299 }, url: 'https://store.steampowered.com/app/201' } });
+        for (const sort of ['owners', 'name', 'appid', 'price', 'discount', 'lastModified']) {
+          const byName = await get('anon', '/api/catalog', { params: { search: 'Alpine', sort } });
+          expect(byName.total, sort).toBe(1);
+          expect(byName.items).toMatchObject([{ id: alpha.id, priceOverview: { final: 1999 } }]);
+          const byEdition = await get('anon', '/api/catalog', { params: { search: '201', sort, onlyOnSale: true } });
+          expect(byEdition.total, sort).toBe(1);
+          expect(byEdition.items).toMatchObject([{ id: alpha.id, priceStore: 'GOG', priceOverview: { final: 999 } }]);
+          const combined = await get('anon', '/api/catalog', { params: {
+            genres: 'Adventure', owners: secondSteamId, multiOwner: true, sort, descending: false,
+          } });
+          expect(combined, sort).toMatchObject({ total: 1, items: [{ id: alpha.id }] });
+        }
+        const exact = (await get('anon', '/api/catalog', { params: { search: '201' } })).items;
+        expect(exact).toMatchObject([{ id: alpha.id, matchedAppId: 201, priceStore: 'GOG', priceOverview: { final: 999 }, priceExpiry: expect.any(String) }]);
+        expect((await get('anon', '/api/catalog', { params: { search: '200' } })).items)
+          .toMatchObject([{ id: alpha.id, priceOverview: { final: 1999 } }]);
+        expect((await get('anon', '/api/catalog', { params: { genres: 'Adventure', search: 'Alpine' } })).items)
+          .toMatchObject([{ id: alpha.id, mergedAppIds: [201] }]);
+        expect((await get('bot', '/api/game-lookup/random', { params: { genre: 'Adventure' } })).game.id).toBe(alpha.id);
+        expect((await matches('include')).filter(game => [alpha.id, alias.id].includes(game.id)))
+          .toMatchObject([{ id: alpha.id, mode: { mod: null } }]);
+        const secondary = selected.editions.find(edition => edition.id === alias.id);
+        expect(secondary).toMatchObject({ editRevision: alias.editRevision + 1, partyPlay: { mod: { name: 'Twin' } } });
+        const modded = await post('bot', '/api/game-lookup/shared', {
+          participants: [firstSteamId, secondSteamId], mods: 'only',
+        });
+        expect(modded.games.find(game => game.id === alpha.id))
+          .toMatchObject({ mode: { edition: 'Fixture Alpine (Steam 201)' } });
+        await writeFile('/artifacts/merged-contracts.json', JSON.stringify({ selected, modded }));
+        const revision = secondary.editRevision;
+        const body = { expectedRevision: revision, partyPlay: secondary.partyPlay };
+        await call('admin', 'POST', settings, 409, { path, body });
+        await call('admin', 'POST', settings, 409, { path, body: { ...body, expectedRootId: alpha.id,
+          partyPlay: { ...secondary.partyPlay, editionIds: ['000000000000000000000000'] } } });
+        await call('admin', 'POST', settings, 204, { path, body: { ...body, expectedRootId: alpha.id,
+          partyPlay: { solo: true, singleCopy: false } } });
+        await call('admin', 'POST', settings, 409, { path, body: { ...body, expectedRootId: alpha.id } });
+        expect((await matches('only')).some(game => game.id === alpha.id)).toBeFalsy();
+        await call('admin', 'POST', '/api/Games/undo-merge', 409, { body: { ...undo, expectedRevision: history.revision + 1 } });
+      } finally {
+        await call('admin', 'POST', '/api/Games/undo-merge', 204, { body: undo });
+      }
+      expect((await get('bot', '/api/game-lookup', { params: { appId: 201 } })).game.name).toBe(alias.name);
+    } finally {
+      const restored = await get('admin', '/api/Games/{appid}', { path: { appid: 201 } });
+      const body = { expectedRevision: restored.editRevision, partyPlay: alias.partyPlay ?? null };
+      await call('admin', 'POST', settings, 409, { path, body: { ...body, expectedRootId: alpha.id } });
+      await call('admin', 'POST', settings, 204, { path, body });
+    }
+  });
+
+  test('merging two groups and undoing preserves the right copies, names, artwork and times', async () => {
+    const records = [];
+    const undoStack = [];
+    const detail = '/api/Games/by-id/{id}';
+    const read = id => get('anon', detail, { path: { id } });
+    const title = 'Multi edition fixture';
+    const search = (search = title, options = {}) =>
+      get('anon', '/api/catalog', { params: { search, sort: 'name', descending: false, ...options } });
+    const add = async (name, owner, minutes, steamId) => {
+      const multipart = {
+        Name: title + ' ' + name, Platform: 'Arcade',
+        'Owners[0].Name': owner, 'Owners[0].PlaytimeMinutes': String(minutes),
+        ...(steamId ? { 'Owners[1].SteamId': steamId } : {}),
+        ...(name === 'A' ? { Cover: coverPng } : {}),
+      };
+      const game = await (await call('admin', 'POST', '/api/Games/manual', 201, { multipart })).json();
+      records.push(game.id);
+      return game;
+    };
+    const merge = async (source, target) => {
+      const pair = { sourceId: source.id, targetId: target.id };
+      const preview = await post('admin', '/api/Games/merge-preview', [pair]);
+      await call('admin', 'POST', '/api/Games/merge', 204, { body: { ...pair, expectedRevision: preview.revision } });
+      undoStack.push(preview.revision + 1);
+      return preview.titles[0];
+    };
+    const undo = async () => {
+      const history = await get('admin', '/api/Games/merge-history');
+      await call('admin', 'POST', '/api/Games/undo-merge', 204, {
+        body: { revision: undoStack.at(-1), expectedRevision: history.revision },
+      });
+      undoStack.pop();
+    };
+    try {
+      const a = await add('A', 'Alex', 5, firstSteamId);
+      const b = await add('B', 'Jordan', 10);
+      const c = await add('C', 'ALEX', 20);
+      const d = await add('D', 'Sam', 40, secondSteamId);
+      await merge(b, a);
+      await merge(d, c);
+      const before = await search();
+      expect(before).toMatchObject({ total: 2, items: [
+        { id: a.id, editionCount: 1, manualOwnerNames: ['Alex', 'Jordan'] },
+        { id: c.id, editionCount: 1, manualOwnerNames: ['ALEX', 'Sam'] },
+      ] });
+      expect(await merge(c, a)).toMatchObject({ owners: 5, minutes: 75 });
+      const combined = await search(d.name, { owners: secondSteamId, multiOwner: true });
+      expect(combined).toMatchObject({ total: 1, items: [{
+        id: a.id, editionCount: 3, headerImage: a.headerImage, editRevision: a.editRevision,
+        ownedBy: { steamId: expect.arrayContaining([firstSteamId, secondSteamId]) },
+      }] });
+      expect(combined.items[0].manualOwnerNames.sort()).toEqual(['Alex', 'Jordan', 'Sam']);
+      const combinedDetail = await read(d.id);
+      expect(combinedDetail).toMatchObject({ id: a.id, totalPlaytimeMinutes: 75 });
+      expect(combinedDetail.manualOwners).toContainEqual({ name: 'Alex', playtimeMinutes: 25 });
+      const history = await get('admin', '/api/Games/merge-history');
+      await call('admin', 'POST', '/api/Games/undo-merge', 409, {
+        body: { revision: undoStack[0], expectedRevision: history.revision },
+      });
+      await undo();
+      expect(await search()).toEqual(before);
+      expect(await read(b.id)).toMatchObject({ id: a.id, totalPlaytimeMinutes: 15 });
+      expect(await read(d.id)).toMatchObject({ id: c.id, totalPlaytimeMinutes: 60 });
+    } finally {
+      while (undoStack.length) await undo();
+      for (const id of records) await call('admin', 'DELETE', detail, 204, { path: { id } });
     }
   });
 
@@ -274,12 +497,21 @@ test.describe('Every registered HTTP endpoint', () => {
     expect(next).toMatchObject({ total: null, hasMore: false });
     expect(next.items).toHaveLength(9);
     expect(new Set([...page.items, ...next.items].map(item => item.id)).size).toBe(57);
+    const byPrice = await get('anon', '/api/catalog', {
+      params: { sort: 'price', descending: false, search: 'Fixture', onlyOnSale: true },
+    });
+    expect(byPrice.items.map(item => item.priceOverview.final)).toEqual([799, 899, 999, 1999]);
+    expect(byPrice.items[2]).toMatchObject({ appid: 201, priceStore: 'GOG' });
+    const byDiscount = await get('anon', '/api/catalog', { params: { sort: 'discount', search: 'Fixture' } });
+    expect(byDiscount.items.filter(row => row.priceOverview).map(row => row.priceOverview.discountPercent))
+      .toEqual([65, 60, 60, 20, 0]);
     const filtered = await get('anon', '/api/catalog', {
       params: { genres: 'Action', categories: 'Multi-player', owners: [firstSteamId, secondSteamId], onlyOnSale: true },
     });
     expect(filtered.items.map(game => game.appid)).toEqual([200]);
     expect((await get('anon', '/api/catalog', { params: { search: 200 } })).items[0].name).toBe('Fixture Alpha');
     expect((await get('anon', '/api/catalog', { params: { search: '.*' } })).items).toEqual([]);
+    expect((await get('anon', '/api/catalog/revision')).revision).toMatch(/^[0-9a-f]{32}$/);
     const featured = await get('anon', '/api/catalog/featured');
     expect(featured).toHaveLength(4);
     expect(featured[0].appid).toBe(200);
@@ -287,10 +519,12 @@ test.describe('Every registered HTTP endpoint', () => {
       genres: ['Action', 'Adventure'], owners: [firstSteamId, secondSteamId], categories: ['Multi-player'],
     });
     const labels = await get('anon', '/api/catalog/owners');
-    expect(labels).toContainEqual({ steamId: firstSteamId, username: 'FirstPlayer', nickname: 'First fixture player' });
+    expect(labels).toContainEqual({ steamId: firstSteamId, username: 'First fixture player' });
     expect(labels.every(label => !('discordId' in label))).toBe(true);
 
-    const list = await call('anon', 'GET', '/api/Games', 200, {
+    await call('anon', 'GET', '/api/Games', 401);
+    await call('member', 'GET', '/api/Games', 403);
+    const list = await call('admin', 'GET', '/api/Games', 200, {
       params: { genre: 'ACTION', platform: 'linux', take: 1 },
       headers: { Origin: 'http://localhost:5173' },
     });
@@ -332,7 +566,8 @@ test.describe('Every registered HTTP endpoint', () => {
     expect((await post('bot', '/api/game-lookup/shared', { participants: ['FirstPlayer', 'SecondPlayer'] })).total).toBe(1);
     await call('member', 'POST', '/api/game-lookup/shared', 403, { body: { participants: [] } });
 
-    expect(await post('anon', '/api/Games/get-usernames', [firstSteamId, 'unknown', firstSteamId])).toMatchObject({
+    await call('member', 'POST', '/api/Games/get-usernames', 403, { body: [firstSteamId] });
+    expect(await post('bot', '/api/Games/get-usernames', [firstSteamId, 'unknown', firstSteamId])).toMatchObject({
       [firstSteamId]: { username: 'FirstPlayer' }, unknown: { username: 'Unknown User' },
     });
     await call('anon', 'GET', '/api/Games/get-all-usernames', 401);
@@ -368,28 +603,105 @@ test.describe('Every registered HTTP endpoint', () => {
     expect((await get('bot', '/api/Games/get-all-usernames')).filter(row => row.discordId === discordId)).toHaveLength(1);
   });
 
+  test('wishlist overlap uses synced lists and delivers one private alert per eligible price', async () => {
+    const path = '/api/wishlist-deals';
+    const alerts = path + '/alerts';
+    await call('anon', 'GET', path, 401);
+    const shared = await get('member', path, { params: { shared: true, sales: true, store: 'Steam' } });
+    expect(shared).toMatchObject({ total: 1, currency: 'USD', items: [{ appId: 200, offers: [{ compatible: true, fresh: true }] }] });
+    expect(shared.items[0].interested).toHaveLength(2);
+    expect(JSON.stringify(shared)).not.toContain(firstSteamId);
+    expect((await get('member', path, { params: { search: 'not yet' } })).items[0]).toMatchObject({ inCatalog: false, offers: [] });
+    const initial = await get('member', alerts);
+    expect(initial.settings.enabled).toBe(false);
+    expect(initial).toMatchObject({ currentCurrency: 'USD', currentCountry: 'us', settings: { country: 'us' } });
+    const body = { ...initial.settings, enabled: true, targets: [{ appId: 200, amount: 1999 }, { appId: 201, amount: 1400 }] };
+    await call('member', 'PUT', alerts, 400, { body: { ...body, quietFrom: 100 } });
+    await call('member', 'PUT', alerts, 400, { body: { ...body, currency: 'CAD' } });
+    await call('member', 'PUT', alerts, 400, { body: { ...body, country: 'ec' } });
+    const saved = await (await call('member', 'PUT', alerts, 200, { body })).json();
+    expect(saved.inbox).toHaveLength(1);
+    expect(saved.inbox[0]).toMatchObject({ appId: 200, amount: 1999, store: 'Steam', country: 'us' });
+    await writeFile('/artifacts/wishlist-contracts.json', JSON.stringify({ deals: shared, watch: saved }));
+    await call('member', 'PUT', alerts, 409, { body });
+    const again = await (await call('member', 'PUT', alerts, 200, { body: saved.settings })).json();
+    expect(again.inbox).toEqual(saved.inbox);
+    expect((await get('admin', alerts)).inbox).toEqual([]);
+    await call('member', 'PUT', alerts, 200, { body: { ...again.settings, enabled: false, targets: [] } });
+  });
+
+  test('member profile editing is private, revisioned and independent from synced account IDs', async () => {
+    const path = '/api/profile';
+    for (const actor of ['anon', 'bot', 'production']) await call(actor, 'GET', path, 401);
+    const original = await get('member', path);
+    const admin = await get('admin', path);
+    const mappings = await get('admin', '/api/Games/get-all-usernames');
+    expect(admin.id).not.toBe(original.id);
+    expect(original.accounts).toMatchObject({ steamId: firstSteamId, discordId: firstDiscordId });
+    expect(admin.accounts).toBeUndefined();
+    const body = { revision: original.revision, displayName: 'New fixture name', platforms: {
+      steam: { username: 'Even a different username', url: 'https://example.com/p/one' },
+      discord: { username: 'Friendly Name' }, gog: { url: 'https://example.com/p/two' },
+    } };
+    for (const extra of [{ id: admin.id }, { isAdmin: true }, { subject: 'someone' },
+      { platforms: { steam: { steamId: firstSteamId } } }, { platforms: { xbox: { url: 'javascript:alert(1)' } } }]) {
+      await call('member', 'PUT', path, 400, { body: { ...body, ...extra } });
+    }
+    const updated = await (await call('member', 'PUT', path, 200, { body })).json();
+    expect(updated).toMatchObject({ id: original.id, displayName: body.displayName, platforms: body.platforms });
+    await call('member', 'PUT', path, 409, { body });
+    await call('member', 'PUT', path, 200, { body: { ...body, revision: updated.revision, platforms: {} } });
+    expect((await get('member', path)).platforms).toEqual({});
+    expect(await get('admin', path)).toEqual(admin);
+    expect(await get('admin', '/api/Games/get-all-usernames')).toEqual(mappings);
+  });
+
   test('quote paging, daily selection, capture deduplication, deletion, and channel configuration', async () => {
+    expect(await get('admin', '/api/Games/providers')).toEqual({
+      igdb: false, steamLibraries: true, itadPrices: false,
+    });
+    await call('member', 'GET', '/api/Games/providers', 403);
     await call('anon', 'GET', '/api/Quotes/page', 401);
-    expect(await get('member', '/api/Quotes')).toHaveLength(52);
+    await call('member', 'GET', '/api/Quotes', 403);
+    expect(await get('admin', '/api/Quotes')).toHaveLength(53);
+    const guildId = '200000000000000001';
+    const other = '200000000000000004';
+    await call('bot', 'GET', '/api/Quotes/random', 400);
+    await call('bot', 'GET', '/api/Quotes/page', 400, { params: { guildId: 'legacy' } });
+    expect((await get('member', '/api/Quotes/page', { params: { guildId: 'legacy' } })).total).toBe(1);
+    const foreign = await post('bot', '/api/Quotes', {
+      guildId: other, channelName: 'lounge', quoteText: 'Other server', submitter: 'Another server', quotedPersons: ['Other'],
+      messageId: '300000000000000060',
+    }, 201);
+    for (const path of ['daily', 'random']) {
+      expect((await get('bot', '/api/Quotes/' + path, { params: { guildId: other } })).id).toBe(foreign.id);
+    }
+    expect((await get('bot', '/api/Quotes/filters', { params: { guildId: other } })).persons).toEqual(['Other']);
+    expect((await get('member', '/api/Quotes/page', { params: { quote: foreign.id } })).total).toBe(1);
+    expect((await get('member', '/api/Quotes/page', { params: { guildId: other } })).items.map(item => item.id)).toEqual([foreign.id]);
+    expect((await get('member', '/api/Quotes/filters')).persons).toContain('Other');
+    await call('admin', 'DELETE', '/api/Quotes/{id}', 204, { path: { id: foreign.id } });
     const page = await get('member', '/api/Quotes/page');
-    expect(page).toMatchObject({ total: 52, hasMore: true });
+    expect(page).toMatchObject({ total: 53, hasMore: true });
     expect(page.items).toHaveLength(48);
     const last = await get('member', '/api/Quotes/page', { params: { page: 2, includeTotal: false } });
     expect(last).toMatchObject({ total: null, hasMore: false });
-    expect(last.items).toHaveLength(4);
+    expect(last.items).toHaveLength(5);
     const timeFiltered = await get('member', '/api/Quotes/page', { params: {
       search: 'Seed quote', persons: 'Alice', channels: 'lounge', sort: 'quotedPersons',
       from: '2024-04-03T12:00:00Z', before: '2024-04-03T12:02:00Z',
     } });
     expect(timeFiltered.items.map(item => item.quoteText)).toEqual(['Seed quote 00']);
     expect(await get('member', '/api/Quotes/filters')).toEqual({
-      persons: ['Alice', 'Bob'], submitters: ['Fixture submitter'], channels: ['general', 'lounge'],
+      persons: ['Alice', 'Bob', 'Legacy'], submitters: ['Fixture submitter', 'Unscoped'], channels: ['general', 'lounge'],
     });
-    expect((await get('bot', '/api/Quotes/random')).quoteText).toMatch(/^Seed quote/);
-    const daily = await get('bot', '/api/Quotes/daily');
-    expect((await get('member', '/api/Quotes/daily')).id).toBe(daily.id);
+    expect((await get('bot', '/api/Quotes/random', { params: { guildId } })).quoteText).toMatch(/^Seed quote/);
+    const daily = await get('bot', '/api/Quotes/daily', { params: { guildId } });
+    expect((await get('member', '/api/Quotes/daily', { params: { guildId } })).id).toBe(daily.id);
+    const combined = await get('member', '/api/Quotes/daily');
+    expect((await get('member', '/api/Quotes/daily')).id).toBe(combined.id);
 
-    const quote = { quoteText: 'Only one copy of this fixture', quotedPersons: ['Fixture author'],
+    const quote = { guildId, quoteText: 'Only one copy of this fixture', quotedPersons: ['Fixture author'],
       submitter: 'Fixture submitter', channelName: 'new-channel', messageId: '300000000000000060',
       timestamp: '2024-03-01T12:00:00.000Z' };
     await call('bot', 'POST', '/api/Quotes', 400, { body: { ...quote, quoteText: ' ' } });
@@ -415,7 +727,10 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('member', 'GET', '/api/QuoteCategories', 403);
     await call('bot', 'GET', '/api/QuoteCategories/guild/{guildId}', 404, { path: scope });
     await call('bot', 'POST', '/api/QuoteCategories', 400, { body: { ...config, channelType: 'invalid' } });
-    const initial = await post('bot', '/api/QuoteCategories', config, 201);
+    const concurrent = await Promise.all(Array.from({ length: 8 }, () =>
+      call('bot', 'POST', '/api/QuoteCategories', [200, 201], { body: config })));
+    expect(concurrent.filter(response => response.status() === 201)).toHaveLength(1);
+    const initial = await concurrent[0].json();
     const updated = await post('bot', '/api/QuoteCategories', { ...config, categoryId: '200000000000000003', channelType: 'category' });
     expect(updated.id).toBe(initial.id);
     expect(await get('bot', '/api/QuoteCategories/guild/{guildId}', { path: scope })).toMatchObject({
@@ -452,6 +767,10 @@ test.describe('Every registered HTTP endpoint', () => {
       body: firstSteamId, params: { appIdsToUpdate: 200 },
     });
     const { operationId: syncId } = await legacySync.json();
+    const same = await call('admin', 'POST', '/api/update-jobs', 202, {
+      body: { kind: 'libraries', steamIds: [firstSteamId, firstSteamId], appIds: [200, 200] },
+    });
+    expect((await same.json()).operationId).toBe(syncId);
     expect(await finishJob(syncId)).toMatchObject({ phase: 'Completed' });
     expect(await get('admin', '/api/Games/update-progress/{operationId}', { path: { operationId: syncId } }))
       .toMatchObject({ progress: 100, phase: 'Completed' });
@@ -493,7 +812,26 @@ test.describe('Every registered HTTP endpoint', () => {
     const trace = await (await actors.anon.api.get(`${identity}/observations`)).json();
     expect(trace).toContainEqual({ kind: 'library', steamId: firstSteamId, ids: [206] });
     expect(trace).toContainEqual(expect.objectContaining({ kind: 'price', country: 'us' }));
-    expect(trace.every(entry => entry.kind === 'library' || entry.country === 'us')).toBe(true);
+    expect(trace.filter(entry => ['price', 'metadata'].includes(entry.kind)).every(entry => entry.country === 'us')).toBe(true);
+  });
+
+  test('job history is restricted and cancellation releases the active key for a retry', async () => {
+    await call('member', 'GET', '/api/update-jobs', 403);
+    const { operationId } = await post('admin', '/api/update-jobs', { kind: 'metadata', appIds: [200] }, 202);
+    const path = { operationId };
+    await call('member', 'POST', jobStatus + '/cancel', 403, { path });
+    await call('admin', 'POST', jobStatus + '/cancel', 202, { path });
+    expect(await finishJob(operationId)).toMatchObject({ phase: 'Cancelled', result: { cancelled: true } });
+    const retry = await call('admin', 'POST', jobStatus + '/retry', 202, { path });
+    const { operationIds: [again] } = await retry.json();
+    expect(again).not.toBe(operationId);
+    expect(await finishJob(again)).toMatchObject({ phase: 'Completed' });
+    const recent = await get('admin', '/api/update-jobs', { params: { limit: 10 } });
+    expect(recent.find(item => item.operationId === again)).toMatchObject({
+      retryOf: operationId, attempt: 1, progress: { phase: 'Completed' },
+    });
+    await call('admin', 'POST', jobStatus + '/retry', 409, { path: { operationId: again } });
+    await call('admin', 'POST', jobStatus + '/cancel', 409, { path: { operationId: again } });
   });
 
   test('library review and manual additions respect permissions and allow retries', async () => {
@@ -563,12 +901,58 @@ test.describe('Every registered HTTP endpoint', () => {
     }
   });
 
+  test('competitive brackets lock picks, scope conditional reads and rescore corrections', async () => {
+    const route = '/api/brackets';
+    const detail = route + '/{id}';
+    const guildId = '200000000000000001';
+    const input = { name: 'Competitive fixture', size: 4, teams: ['A', 'B', 'C', 'D'], rounds: ['Semis', 'Final'], guildId };
+    await call('admin', 'POST', route, 400, { body: { ...input, pickDeadline: '2020-01-01T00:00:00Z' } });
+    const bracket = await post('admin', route, { ...input, pickDeadline: new Date(Date.now() + 2400).toISOString() }, 201);
+    const path = { id: bracket.id };
+    const opened = await call('member', 'GET', detail, 200, { path });
+    const headers = { 'If-None-Match': opened.headers().etag };
+    expect(headers['If-None-Match']).toBeTruthy();
+    const same = await call('member', 'GET', detail, 304, { path, headers });
+    expect(await same.text()).toBe('');
+    await call('bot', 'GET', detail, 404, { path, headers, params: { guildId: '999999999999999999' } });
+    const pick = { match: 1, revision: 0, winner: 'A' };
+    await call('member', 'PUT', detail + '/picks', 200, { path, body: pick });
+    await call('admin', 'PUT', detail + '/picks', 200, { path, body: { ...pick, winner: 'B' } });
+    await call('member', 'GET', detail + '/standings', 409, { path });
+    await call('admin', 'PUT', detail + '/winner', 409, { path, body: pick });
+    await call('bot', 'PUT', detail + '/winner', 409, { path, body: pick, params: { guildId } });
+    await expect.poll(async () => (await call('member', 'GET', detail, [200, 304], { path, headers })).status(),
+      { timeout: 5000, intervals: [300] }).toBe(200);
+    expect((await get('member', detail, { path })).picksLocked).toBe(true);
+    await call('member', 'PUT', detail + '/picks', 409, { path, body: { ...pick, revision: 1, winner: 'B' } });
+    const record = (revision, match, winner, confirm = false, status = 200) =>
+      call('admin', 'PUT', detail + '/winner', status, { path, body: { revision, match, winner, confirm } });
+    await record(0, 1, 'A');
+    await record(1, 2, 'C');
+    await record(2, 3, 'A');
+    const results = () => get('member', detail + '/standings', { path });
+    const rows = await results();
+    expect(rows).toMatchObject([{ rank: 1, mine: true, points: 1 }, { rank: 2, mine: false, points: 0 }]);
+    expect(Object.keys(rows[0]).sort()).toEqual(['mine', 'name', 'picked', 'points', 'rank']);
+    await record(3, 1, 'B', false, 409);
+    const corrected = await (await record(3, 1, 'B', true)).json();
+    expect(corrected.corrections).toMatchObject([{ previous: 'A', winner: 'B', cleared: [{ match: 3, winner: 'A' }] }]);
+    expect(await results()).toMatchObject([{ rank: 1, mine: false, points: 1 }, { rank: 2, mine: true, points: 0 }]);
+    await call('admin', 'DELETE', detail, 204, { path });
+    await call('member', 'GET', detail, 404, { path, headers });
+  });
+
   test('members can submit bracket picks and admins can record results', async () => {
     const route = '/api/brackets';
     const input = { name: 'Fixture tournament', size: 2, teams: ['First', 'Second'], rounds: ['Final'] };
+    const linked = await post('admin', route, { ...input, discordEnabled: true }, 201);
+    const params = { guildId: '200000000000000001' };
+    expect(await get('bot', route + '/{id}', { path: { id: linked.id }, params })).toMatchObject({ discordEnabled: true });
+    await call('admin', 'DELETE', route + '/{id}', 204, { path: { id: linked.id } });
     await call('member', 'POST', route, 403, { body: input });
     const bracket = await post('admin', route, input, 201);
     const path = { id: bracket.id };
+    await call('bot', 'GET', route + '/{id}', 404, { path, params });
     expect(await get('member', route)).toContainEqual(expect.objectContaining({ id: bracket.id }));
     expect(await get('member', route + '/{id}', { path })).toMatchObject({ revision: 0 });
     const picks = route + '/{id}/picks';
@@ -578,6 +962,18 @@ test.describe('Every registered HTTP endpoint', () => {
     const winner = route + '/{id}/winner';
     await call('admin', 'PUT', winner, 200, { path, body: { match: 1, revision: 0, winner: 'First' } });
     expect(await get('member', route)).toContainEqual(expect.objectContaining({ id: bracket.id, champion: 'First' }));
+    await call('member', 'DELETE', route + '/{id}', 403, { path });
+    await call('bot', 'DELETE', route + '/{id}', 401, { path });
+    await call('admin', 'DELETE', route + '/{id}', 400, { path, csrf: false });
+    await call('admin', 'DELETE', route + '/{id}', 204, { path });
+    await call('member', 'GET', picks, 404, { path });
+    await call('admin', 'DELETE', route + '/{id}', 404, { path });
+    expect(await get('member', route)).not.toContainEqual(expect.objectContaining({ id: bracket.id }));
+
+    const session = await get('production', '/api/session');
+    actors.production.token = session.csrfToken;
+    const template = await post('production', route, { ...input, teams: [] }, 201);
+    await call('production', 'DELETE', route + '/{id}', 204, { path: { id: template.id } });
   });
 
   test('Steam social reads and catalog management observe their API contracts', async () => {
@@ -618,6 +1014,77 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('admin', 'POST', metadata + '/by-id/{id}/ignore-steam-match', 404, { path: metadataPath });
     await call('admin', 'DELETE', metadata + '/by-id/{id}/ignore-steam-match', 404, { path: metadataPath });
     await call('admin', 'POST', metadata + '/by-id/{id}/steam', 409, { path: metadataPath, body: { appId: 201 } });
+  });
+
+  test('members suggest modes and share anonymous shortlists while only admins publish', async () => {
+    const game = await get('member', '/api/Games/{appid}', { path: { appid: 200 } });
+    const suggestion = '/api/party/suggestions';
+    const review = '/api/party/review';
+    await call('member', 'GET', review, 403);
+    await call('anon', 'POST', suggestion, 401, { body: { gameId: game.id, summary: 'test' } });
+    const send = summary => call('member', 'POST', suggestion, 204, { body: { gameId: game.id, summary, broken: true } });
+    await send('Try LAN');
+    const read = async () => (await get('admin', review)).items.find(item => item.id === game.id).reports;
+    const [first] = await read();
+    expect(first).toMatchObject({ summary: 'Try LAN', broken: true });
+    await send('Try wired LAN');
+    const [current] = await read();
+    expect(current.ticket).not.toBe(first.ticket);
+    await call('admin', 'DELETE', suggestion + '/{id}', 409, { path: { id: first.ticket } });
+    await call('admin', 'DELETE', suggestion + '/{id}', 204, { path: { id: current.ticket } });
+    await call('member', 'POST', '/api/Games/by-id/{id}/party-play', 403, {
+      path: { id: game.id }, body: { expectedRevision: game.editRevision, partyPlay: null },
+    });
+    const plan = { players: [firstSteamId, secondSteamId], size: 2, systems: ['Windows', 'Linux'] };
+    const matches = await post('member', '/api/party/plan', plan);
+    expect(matches.items.some(item => item.id === game.id)).toBe(true);
+    expect(JSON.stringify(matches)).not.toContain(firstSteamId);
+    expect(JSON.stringify(matches)).not.toContain(firstDiscordId);
+    expect((await post('member', '/api/party/plan', { ...plan, systems: ['Mac'] })).total).toBe(0);
+    const route = '/api/party/shortlists';
+    await call('member', 'POST', route, 409, { body: { plan, games: ['arbitrary'] } });
+    const saved = await post('member', route, { plan, games: [game.id] });
+    expect(await get('member', route)).toEqual(saved);
+    const list = await get('bot', route);
+    expect(list.items[0]).toMatchObject({ name: game.name, gameId: game.id });
+    expect(JSON.stringify(list)).not.toMatch(/fixture player|SteamId|DiscordId/i);
+    expect(list).toEqual(saved);
+  });
+
+  test('library reviews preserve ownership and flag only complete responses', async () => {
+    const root = '/api/library-reviews';
+    const id = 'Steam-' + firstSteamId;
+    const list = async () => (await get('admin', root)).find(item => item.id === id);
+    const read = async () => get('admin', root + '/{id}', { path: { id } });
+    const run = async appIds => {
+      const job = await post('admin', '/api/update-jobs', { kind: 'libraries', steamIds: [firstSteamId], appIds }, 202);
+      expect((await finishJob(job.operationId)).phase).toBe('Completed');
+    };
+    await call('member', 'GET', root, 403);
+    await call('admin', 'POST', '/api/Games/playnite', 200, { multipart: {
+      steamId: firstSteamId, file: { name: 'review.csv', mimeType: 'text/csv',
+        buffer: Buffer.from('Name,Sources,Game Id\nScenic Test 919002,Steam,919002\n') },
+    } });
+    const path = { appid: 919002 };
+    try {
+      const sources = await get('admin', root);
+      expect(sources.find(item => item.id === 'Playnite-' + firstSteamId)).toMatchObject({
+        status: 'Imported', added: 1, missing: 0, lastComplete: null,
+      });
+      await run([200]);
+      expect((await list()).status).toBe('Filtered');
+      expect((await read()).items.some(game => game.appid === 919002)).toBe(false);
+      await run([]);
+      const review = await read();
+      const target = review.items.find(game => game.appid === 919002);
+      expect(target).toBeTruthy();
+      expect((await list()).lastComplete).toBeTruthy();
+      const keep = { path: { id }, body: { gameId: target.id, revision: review.revision } };
+      await call('admin', 'POST', root + '/{id}/keep', 204, keep);
+      await call('admin', 'POST', root + '/{id}/keep', 409, keep);
+      expect((await read()).items.some(game => game.id === target.id)).toBe(false);
+      expect((await get('anon', '/api/Games/{appid}', { path })).ownedBy.steamId).toContain(firstSteamId);
+    } finally { await call('admin', 'DELETE', '/api/Games/{appid}', 204, { path }); }
   });
 
   test('logout removes the authenticated session', async () => {

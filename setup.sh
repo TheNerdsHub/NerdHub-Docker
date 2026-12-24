@@ -60,10 +60,125 @@ write_env() {
 command -v openssl >/dev/null || fail "Install OpenSSL to generate deployment secrets."
 docker compose version >/dev/null 2>&1 || fail "Install Docker Compose to run setup."
 
-replace=no
+mongo_image=mongo:latest
+proxy_image=ghcr.io/imgproxy/imgproxy:latest
+release_mongo=
+release_proxy=
+app_image=
+discord_image=
+release=
+case ${1:-} in
+    --local) [[ $# == 1 ]] || fail 'Usage: setup.sh --local'
+        app_image=nerdhub-app:local; discord_image=nerdhub-discord:local ;;
+    --release) [[ $# == 2 && -n $2 ]] || fail 'Usage: setup.sh --release PATH'; release=$2 ;;
+    '') ;;
+    *) fail 'Usage: setup.sh [--release PATH | --local]' ;;
+esac
+if [[ -n $release ]]; then
+    [[ -f $release ]] || fail 'Release manifest unavailable.'
+    while IFS='=' read -r key value || [[ -n $key ]]; do
+        case $key in
+            APP_IMAGE) [[ -z $app_image ]] || fail 'Duplicate APP_IMAGE.'; app_image=$value ;;
+            MONGO_IMAGE) [[ -z $release_mongo ]] || fail 'Duplicate MONGO_IMAGE.'; release_mongo=$value ;;
+            IMGPROXY_IMAGE) [[ -z $release_proxy ]] || fail 'Duplicate IMGPROXY_IMAGE.'; release_proxy=$value ;;
+            DISCORD_IMAGE) [[ -z $discord_image ]] || fail 'Duplicate DISCORD_IMAGE.'; discord_image=$value ;;
+        esac
+    done < "$release"
+    [[ $app_image =~ ^ghcr.io/thenerdshub/nerdhub-app@sha256:[a-f0-9]{64}$ &&
+       $discord_image =~ ^ghcr.io/thenerdshub/nerdhub-discord@sha256:[a-f0-9]{64}$ ]] ||
+        fail 'Provide a release.env containing both verified image digests.'
+    if [[ -n $release_mongo || -n $release_proxy ]]; then
+        [[ $release_mongo =~ ^mongo:[0-9]+[.][0-9]+[.][0-9]+@sha256:[a-f0-9]{64}$ &&
+           $release_proxy =~ ^ghcr.io/imgproxy/imgproxy:v[0-9]+[.][0-9]+[.][0-9]+@sha256:[a-f0-9]{64}$ ]] ||
+            fail 'Expected a pinned MongoDB and imgproxy image in release.env.'
+        mongo_image=$release_mongo
+        proxy_image=$release_proxy
+    fi
+fi
+env_file=$(mktemp .env.setup.XXXXXX)
+trap 'rm -f -- "$env_file" "$env_file.next" "$env_file.backup"' EXIT
+validate() {
+    if ! docker compose --env-file "$env_file" -f docker-compose.yml config --quiet >/dev/null 2>&1; then
+        fail 'Compose validation failed. Kept the original configuration. Check the required settings in stack.env.'
+    fi
+}
+
+# Replace exactly one assignment. Retain unknown keys, quoting, comments and
+# literal dollars. Refuse ambiguous edits to multiline/duplicate settings.
+replace_value() {
+    local key=$1 value=$2 line result
+    line=$(write_env "$key" "$value")
+    result=$(REPLACEMENT="$line" awk -v key="$key" '
+        /^[ \t]*($|#)/ {print; next}
+        {
+            if ($0 !~ /^[ \t]*(export[ \t]+)?[A-Za-z_][A-Za-z_0-9]*[ \t]*=/) exit 2
+            rhs=$0; sub(/^[^=]*=[ \t]*/, "", rhs)
+            quote=substr(rhs,1,1)
+            if (quote=="\047" || quote=="\"") {
+                closed=0
+                for(i=2;i<=length(rhs);i++) {
+                    if(substr(rhs,i,1)=="\\") i++
+                    else if(substr(rhs,i,1)==quote) { closed=1; break }
+                }
+                if (!closed) exit 2
+            }
+            if ($0 ~ "^[ \\t]*(export[ \\t]+)?" key "[ \\t]*=") {
+                if (found++) exit 2
+                print ENVIRON["REPLACEMENT"]
+            } else print
+        }
+        END {
+            if (!found) print ENVIRON["REPLACEMENT"]
+            print (found ? "Update" : "Add") > "/dev/stderr"
+        }
+    ' "$env_file" 2>&1 > "$env_file.next") || fail "Could not safely edit $key. Check for duplicate or multiline settings."
+    if ! cmp -s "$env_file" "$env_file.next"; then
+        printf '  %s %s (value hidden)\n' "$result" "$key"
+        mv -fT -- "$env_file.next" "$env_file"
+    fi
+}
+
 if [[ -e .env || -L .env ]]; then
-    confirm 'Replace the existing .env?' || fail "Kept the existing .env."
-    replace=yes
+    [[ -f .env && ! -L .env ]] || fail 'Setup requires a regular .env file.'
+    printf '%s\n' 'Existing deployment. Blank answers keep the current values, including credentials and the database image.'
+    original=$(openssl dgst -sha256 .env)
+    cat .env > "$env_file"
+    if [[ -n $app_image ]]; then
+        replace_value APP_IMAGE "$app_image"
+        replace_value DISCORD_IMAGE "$discord_image"
+    fi
+    ask bind_input 'New app bind address (optional): '
+    ask port_input 'New app host port (optional): '
+    ask public_url 'New public browser URL (optional): '
+    [[ -z $bind_input ]] || replace_value APP_BIND "$bind_input"
+    if [[ -n $port_input ]]; then
+        [[ $port_input =~ ^[1-9][0-9]{0,4}$ && $port_input -le 65535 ]] || fail 'Invalid host port.'
+        replace_value APP_PORT "$port_input"
+    fi
+    [[ -z $public_url ]] || replace_value NERDHUB_PUBLIC_URL "$public_url"
+    if confirm 'Update any API keys or Discord token?'; then
+        for key in DISCORD_BOT_TOKEN BACKEND_STEAM_API_KEY ITAD_API_KEY IGDB_CLIENT_ID IGDB_CLIENT_SECRET; do
+            ask input "New $key (optional): " no yes
+            [[ -z $input ]] || replace_value "$key" "$input"
+        done
+    fi
+    validate
+    if cmp -s .env "$env_file"; then
+        printf '%s\n' 'No changes. Kept the existing .env.'
+        exit 0
+    fi
+    confirm 'Apply the listed changes and keep the current file as .env.previous?' || fail 'Kept the existing .env.'
+    [[ ! -L .env && $(openssl dgst -sha256 .env) == "$original" ]] || fail 'The configuration changed during setup. Run setup again.'
+    cat .env > "$env_file.backup"
+    mv -fT -- "$env_file.backup" .env.previous
+    mv -fT -- "$env_file" .env
+    printf '%s\n' 'Updated .env. Previous settings saved to .env.previous.'
+    exit 0
+fi
+
+if [[ -z $app_image ]]; then
+    app_image=ghcr.io/thenerdshub/nerdhub-app:latest
+    discord_image=ghcr.io/thenerdshub/nerdhub-discord:latest
 fi
 
 if confirm 'Reuse an existing MongoDB volume?'; then
@@ -71,7 +186,6 @@ if confirm 'Reuse an existing MongoDB volume?'; then
     ask mongo_username 'Existing MongoDB root username: ' yes
     ask mongo_password 'Existing MongoDB root password: ' yes yes
 else
-    mongo_image=mongo:latest
     mongo_username=nerdhub
     mongo_password=$(openssl rand -hex 32)
 fi
@@ -91,34 +205,28 @@ if confirm 'Configure OIDC sign-in?'; then
     ask trusted_proxy 'HTTPS reverse proxy source IP as seen by the app (optional): '
 fi
 
-# Read only the published port settings. Never source a deployment .env as shell code.
 app_bind=127.0.0.1
 app_port=9004
-if [[ $replace == yes ]]; then
-    while IFS='=' read -r key value || [[ -n $key ]]; do
-        value=${value//\"/}
-        value=${value//\'/}
-        case $key in
-            APP_BIND) app_bind=${value:-127.0.0.1} ;;
-            APP_PORT) app_port=${value:-9004} ;;
-        esac
-    done < .env
-fi
 printf '%s\n' 'Use 0.0.0.0 for direct access on all IPv4 interfaces, a server LAN IP for one interface, or 127.0.0.1 for local access.'
 ask bind_input "App bind address [$app_bind]: "
 ask port_input "App host port [$app_port]: "
 app_bind=${bind_input:-$app_bind}
 app_port=${port_input:-$app_port}
 [[ $app_port =~ ^[1-9][0-9]{0,4}$ && $app_port -le 65535 ]] || fail "Invalid host port."
-ask public_url 'NerdHub browser URL for Discord bracket links (optional, e.g. https://hub.example.org): '
+ask public_url 'NerdHub browser URL for Discord games, brackets and health checks (optional, e.g. https://hub.example.org): '
 
-env_file=$(mktemp .env.setup.XXXXXX)
-trap 'rm -f -- "$env_file"' EXIT
 {
     write_env APP_BIND "$app_bind"
     write_env APP_PORT "$app_port"
-    write_env APP_IMAGE ghcr.io/thenerdshub/nerdhub-app:latest
-    write_env DISCORD_IMAGE ghcr.io/thenerdshub/nerdhub-discord:latest
+    write_env APP_IMAGE "$app_image"
+    write_env DISCORD_IMAGE "$discord_image"
+    write_env IMGPROXY_IMAGE "$proxy_image"
+    write_env IMGPROXY_URL /images
+    write_env STEAM_STORE_COUNTRY us
+    write_env STEAM_STORE_CURRENCY USD
+    for key in ITAD_API_KEY IGDB_CLIENT_ID IGDB_CLIENT_SECRET COMMUNITY_CALENDAR_URL COMMUNITY_FILE_SHARE_URL COMMUNITY_KNOWLEDGE_BASE_URL COMMUNITY_BRACKET_MAKER_URL; do
+        write_env "$key" ""
+    done
     write_env MONGO_IMAGE "$mongo_image"
     write_env MONGO_INITDB_ROOT_USERNAME "$mongo_username"
     write_env MONGO_INITDB_ROOT_PASSWORD "$mongo_password"
@@ -136,11 +244,6 @@ trap 'rm -f -- "$env_file"' EXIT
     fi
 } >"$env_file"
 
-docker compose --env-file "$env_file" -f docker-compose.yml config --quiet
-if [[ $replace == yes ]]; then
-    mv -fT -- "$env_file" .env
-else
-    ln -T -- "$env_file" .env || fail "Could not create .env. Check whether it already exists."
-fi
-
-printf '%s\n' 'Created .env. Start NerdHub with docker compose up -d --pull always.'
+validate
+ln -T -- "$env_file" .env || fail "Could not create .env. Check whether it already exists."
+printf '%s\n' 'Created .env. Review the optional settings before starting the stack.'

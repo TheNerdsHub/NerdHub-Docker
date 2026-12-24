@@ -7,7 +7,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -sha256 -subj '/CN=NerdHub E2E
 openssl req -new -newkey rsa:2048 -nodes -subj '/CN=app' \
     -keyout /certs/server.key -out "$tmp/server.csr"
 cat > "$tmp/extensions" <<'EXT'
-subjectAltName=DNS:app,DNS:production,DNS:fixtures,DNS:api.steampowered.com,DNS:store.steampowered.com
+subjectAltName=DNS:app,DNS:app.nerdhub.test,DNS:production,DNS:fixtures,DNS:api.steampowered.com,DNS:store.steampowered.com,DNS:api.isthereanydeal.com
 extendedKeyUsage=serverAuth
 EXT
 openssl x509 -req -days 2 -sha256 -in "$tmp/server.csr" -CA /certs/ca.pem -CAkey "$tmp/ca.key" \

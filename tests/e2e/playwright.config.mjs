@@ -9,7 +9,7 @@ export default defineConfig({
   outputDir: process.env.E2E_OUTAGE ? '/artifacts/outage-test-results' : '/artifacts/test-results',
   reporter: [['list'], ['junit']],
   use: {
-    baseURL: process.env.NERDHUB_E2E_URL ?? 'https://app:8443',
+    baseURL: process.env.NERDHUB_E2E_URL ?? 'https://app.nerdhub.test:8443',
     browserName: 'chromium',
     ignoreHTTPSErrors: true,
     viewport: { width: 1200, height: 800 },

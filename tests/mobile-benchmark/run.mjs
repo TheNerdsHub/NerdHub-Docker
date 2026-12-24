@@ -16,7 +16,7 @@ assert.ok(Number.isInteger(rounds) && rounds >= 1 && rounds <= 50, 'BENCH_RUNS m
 function catalogUrl(value = '') {
   return new URL(`/api/catalog?${new URLSearchParams({
     page: '1', includeTotal: 'true', search: value, sort: 'owners', descending: 'true',
-    hideNoPrice: 'true', onlyOnSale: 'false', multiOwner: 'false',
+    hideNoPrice: 'false', onlyOnSale: 'false', multiOwner: 'false',
   })}`, site);
 }
 
@@ -39,14 +39,12 @@ async function backendData() {
 
   const initial = await json(catalogUrl());
   const filtered = await json(catalogUrl(search));
-  const unfiltered = catalogUrl();
-  unfiltered.searchParams.set('hideNoPrice', 'false');
-  const inventory = await json(unfiltered);
-  assert.equal(inventory.total, 297);
+  assert.equal(initial.total, 297);
   assert.equal(filtered.total, 80);
   const first = initial.items.find(game => game.appid);
   const target = filtered.items[14];
-  assert.ok(first.appid && target.appid);
+  assert.equal(first?.appid, 3000, 'Initial ownership order changed');
+  assert.equal(target?.appid, 3084, 'Search result order changed');
   const detail = await json(`${site}/api/Games/${target.appid}`);
   assert.equal(detail.name, target.name);
   await json(`${site}/api/catalog/owners`);
@@ -55,8 +53,8 @@ async function backendData() {
     first: { appid: first.appid, name: first.name },
     target: { appid: target.appid, name: target.name },
     filteredAppIds: filtered.items.map(game => game.appid),
-    initialAppIds: initial.items.filter(game => game.appid).map(game => game.appid),
-    gamesInDatabase: inventory.total,
+    initialAppIds: initial.items.map(game => game.appid ?? game.id),
+    gamesInDatabase: initial.total,
     filteredTotal: filtered.total,
   };
 }
@@ -113,7 +111,10 @@ async function captures(page) {
       .reduce((sum, entry) => sum + entry.encodedBodySize, 0);
     const api = timings.filter(entry => entry.name.startsWith(location.origin + '/api/'))
       .map(entry => ({ path: new URL(entry.name).pathname, ms: Math.round(entry.duration), bytes: entry.encodedBodySize }));
-    return { lcpMs: window.benchmark.lcpMs, jsBytes, bytes, api };
+    const waterfall = timings.filter(entry => entry.name.startsWith(location.origin + '/'))
+      .map(entry => ({ path: new URL(entry.name).pathname, start: Math.round(entry.startTime),
+        end: Math.round(entry.responseEnd), bytes: entry.encodedBodySize, source: entry.initiatorType }));
+    return { lcpMs: window.benchmark.lcpMs, jsBytes, bytes, api, waterfall };
   });
 }
 
@@ -188,7 +189,7 @@ async function catalogFlow(browser, facts, takeScreenshot) {
       await page.screenshot({ path: `${artifactDir}/sveltekit-catalog.png` });
       await game.tap();
       await detailHeading(page, facts.target);
-      await page.getByRole('link', { name: /Back to catalog/ }).tap();
+      await page.getByRole('link', { name: /Back to catalog/i }).tap();
       await awaitCards(page, facts.filteredAppIds);
       await page.waitForFunction(y => Math.abs(window.scrollY - y) <= 32, scrollBefore);
       assert.equal(await (await visibleSearch(page)).inputValue(), search, 'Back to catalog restores the search');

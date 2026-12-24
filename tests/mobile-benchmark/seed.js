@@ -8,6 +8,9 @@ catalog.games.updateMany({ appid: { $gt: 0 } }, { $set: { headerImage: '/covers/
 catalog.games.insertMany(Array.from({ length: 240 }, (_, index) => {
   const genre = genres[index % genres.length];
   return {
+    // Equal owner counts are ordered by ObjectId. Fixture scripts run in
+    // different mongosh processes, so generated IDs can change the first card.
+    _id: ObjectId((3000 + index).toString(16).padStart(24, '0')),
     appid: 3000 + index,
     name: `Benchmark ${genre} ${String(index).padStart(3, '0')}`,
     shortDescription: 'Explore a cooperative library fixture with friends.',
