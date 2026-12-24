@@ -16,7 +16,7 @@ assert.ok(Number.isInteger(rounds) && rounds >= 1 && rounds <= 50, 'BENCH_RUNS m
 function catalogUrl(value = '') {
   return new URL(`/api/catalog?${new URLSearchParams({
     page: '1', includeTotal: 'true', search: value, sort: 'owners', descending: 'true',
-    hideNoPrice: 'false', onlyOnSale: 'false', multiOwner: 'false',
+    hideNoPrice: 'true', onlyOnSale: 'false', multiOwner: 'false',
   })}`, site);
 }
 
@@ -39,7 +39,9 @@ async function backendData() {
 
   const initial = await json(catalogUrl());
   const filtered = await json(catalogUrl(search));
+  assert.equal(initial.unfilteredTotal, 297);
   assert.equal(initial.total, 297);
+  assert.equal(filtered.unfilteredTotal, 297);
   assert.equal(filtered.total, 80);
   const first = initial.items.find(game => game.appid);
   const target = filtered.items[14];
@@ -54,7 +56,7 @@ async function backendData() {
     target: { appid: target.appid, name: target.name },
     filteredAppIds: filtered.items.map(game => game.appid),
     initialAppIds: initial.items.map(game => game.appid ?? game.id),
-    gamesInDatabase: initial.total,
+    gamesInDatabase: initial.unfilteredTotal,
     filteredTotal: filtered.total,
   };
 }
@@ -127,7 +129,7 @@ async function waitForImage(page, image) {
 }
 
 async function visibleSearch(page) {
-  const input = page.getByPlaceholder('Search games...').filter({ visible: true });
+  const input = page.getByPlaceholder('Search Games...').filter({ visible: true });
   await input.waitFor();
   return input;
 }

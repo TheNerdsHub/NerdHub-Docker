@@ -15,7 +15,7 @@ test('browse, page, search, and return to the same library results', async ({ pa
   await expect(page).toHaveURL(`${app}/games?page=2`);
   await expect(page.getByText('Page 2 of 2', { exact: true })).toBeVisible();
 
-  const search = page.getByPlaceholder('Search games...').filter({ visible: true });
+  const search = page.getByPlaceholder('Search Games...').filter({ visible: true });
   await search.fill('Fixture Alpha');
   await expect(page).toHaveURL(url => url.pathname === '/games' && !url.searchParams.has('page'));
   const game = page.locator('main a[href="/games/200"]');
@@ -30,13 +30,20 @@ test('browse, page, search, and return to the same library results', async ({ pa
   expect(pageErrors).toEqual([]);
 
   await page.goto('/about');
-  const appRelease = page.getByRole('heading', { name: 'NerdHub App' }).locator('..');
-  const discordRelease = page.getByRole('heading', { name: 'Discord Bot' }).locator('..');
+  await expect(page).toHaveURL(app + '/admin?section=about');
+  await expect(page.getByRole('heading', { name: 'Administrator Access Required' })).toBeVisible();
+  await signIn(page, 'admin');
+  await page.getByRole('button', { name: 'Profile Menu' }).click();
+  await page.getByRole('link', { name: 'Admin', exact: true }).click();
+  await page.getByRole('link', { name: 'About', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'System Info' })).toBeVisible();
+  const appRelease = page.getByRole('region', { name: 'NerdHub App' });
+  const discordRelease = page.getByRole('region', { name: 'Discord Bot' });
   await expect(appRelease.getByText(appVersion, { exact: true })).toHaveCount(2);
-  await expect(appRelease.getByText('Up to date')).toBeVisible();
+  await expect(appRelease.locator('.current').filter({ hasText: 'Up to Date' })).toBeVisible();
   await expect(discordRelease.getByText('v2024.01.01.000000')).toBeVisible();
   await expect(discordRelease.getByText('v2024.02.01.000000')).toBeVisible();
-  await expect(discordRelease.getByText('Update available')).toBeVisible();
+  await expect(discordRelease.locator('.update').filter({ hasText: 'Update Available' })).toBeVisible();
   await page.goto('/a-page-that-does-not-exist');
   await expect(page.getByRole('heading', { name: 'Page Not Found' })).toBeVisible();
 });
@@ -58,6 +65,7 @@ test('without OIDC the admin console, quote archive and bracket deletion work wi
   await expect(page.getByTitle('Delete Quote').first()).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTitle('Delete Quote')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Games Menu' }).click();
   await page.getByRole('link', { name: 'Brackets', exact: true }).click();
   await page.getByRole('button', { name: 'New Template' }).click();
   await page.getByLabel('Template Name').fill('Open Draw');
@@ -83,12 +91,12 @@ test('real member sign-in unlocks quotes and profile and keeps the admin route r
   await page.goto('/profile');
   await expect(page.getByRole('heading', { name: 'My Profile' })).toBeVisible();
   await expect(page.getByText('member@example.test')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Linked accounts' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Linked Accounts' })).toBeVisible();
   await expect(page.locator('a[href="https://steamcommunity.com/profiles/76561198000000001"]')).toBeVisible();
   const edit = page.getByRole('button', { name: 'Edit Profile' });
   await edit.click();
   const steam = page.getByRole('group', { name: 'Steam' });
-  await page.getByLabel('Display name').fill('The New Name');
+  await page.getByLabel('Display Name').fill('The New Name');
   await steam.getByLabel('Profile URL').fill('javascript:invalid');
   await expect(page.getByText(/Enter a full http/)).toBeVisible();
   await steam.getByLabel('Profile URL').fill('https://example.org/steam');
@@ -97,12 +105,12 @@ test('real member sign-in unlocks quotes and profile and keeps the admin route r
   const save = page.getByRole('button', { name: 'Save', exact: true });
   await save.click();
   await expect(page.getByRole('alert')).toContainText('Profile temporarily offline');
-  await expect(page.getByLabel('Display name')).toHaveValue('The New Name');
+  await expect(page.getByLabel('Display Name')).toHaveValue('The New Name');
   await save.click();
   await expect(page.getByRole('status')).toHaveText('Profile saved.');
   await page.reload();
   await expect(page.getByRole('heading', { name: 'The New Name' })).toBeVisible();
-  await expect(page.getByRole('link', { name: /Open Steam profile/ })).toHaveAttribute('href', 'https://example.org/steam');
+  await expect(page.getByRole('link', { name: /Open Steam Profile/ })).toHaveAttribute('href', 'https://example.org/steam');
   await edit.click();
   await steam.getByLabel('Profile URL').clear();
   await page.getByRole('button', { name: 'Cancel' }).click();
@@ -111,13 +119,13 @@ test('real member sign-in unlocks quotes and profile and keeps the admin route r
   await steam.getByLabel('Profile URL').clear();
   await save.click();
   await expect(page.getByText('Handle only')).toBeVisible();
-  await expect(page.getByRole('link', { name: /Open Steam profile/ })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /Open Steam Profile/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Timeline' })).toHaveCount(0);
   await page.goto('/timeline');
   await expect(page.getByRole('heading', { name: 'Page Not Found' })).toBeVisible();
   await page.goto('/quotes');
   await expect(page.getByRole('button', { name: 'Edit Quotes' })).toHaveCount(0);
-  await expect(page.getByPlaceholder('Search quotes...').filter({ visible: true })).toBeVisible();
+  await expect(page.getByPlaceholder('Search Quotes...').filter({ visible: true })).toBeVisible();
   await expect(page.getByTitle('Delete Quote')).toHaveCount(0);
   await page.getByRole('tab', { name: 'Table' }).click();
   await expect(page.getByRole('table').first()).toBeVisible();
@@ -138,7 +146,7 @@ test('admin signs in, deletes a quote, and can follow a pricing update', async (
   expect(created.status()).toBe(201);
 
   await page.goto('/quotes');
-  await page.getByPlaceholder('Search quotes...').filter({ visible: true }).fill(quoteText);
+  await page.getByPlaceholder('Search Quotes...').filter({ visible: true }).fill(quoteText);
   const quote = page.getByText(`"${quoteText}"`, { exact: true });
   await expect(quote).toBeVisible();
   const removeQuote = page.getByRole('button', { name: 'Delete Quote' });

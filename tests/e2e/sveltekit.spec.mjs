@@ -4,13 +4,13 @@ import { app, firstSteamId, restrictNetwork, signIn } from './support.mjs';
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
 test('only the bare catalog restores saved preferences and shared searches use URL filters', async ({ page }) => {
-  await page.goto('/about');
+  await page.goto('/');
   await page.evaluate(() => {
     localStorage.setItem('gamesPage_q', JSON.stringify('Fixture Al'));
     localStorage.setItem('gamesPage_tags', JSON.stringify(['Action']));
   });
   await page.goto('/games');
-  await expect(page.getByPlaceholder('Search games...').filter({ visible: true })).toHaveValue('Fixture Al');
+  await expect(page.getByPlaceholder('Search Games...').filter({ visible: true })).toHaveValue('Fixture Al');
   await expect(page.locator('main a[href="/games/200"]')).toBeVisible();
   await expect(page.locator('main a[href="/games/201"]')).toHaveCount(0);
 
@@ -18,13 +18,13 @@ test('only the bare catalog restores saved preferences and shared searches use U
   await expect(page.locator('main a[href="/games/201"]')).toBeVisible();
 
   await page.goto('/games?q=Fixture+Alpine&genres=Adventure');
-  await expect(page.getByPlaceholder('Search games...').filter({ visible: true })).toHaveValue('Fixture Alpine');
+  await expect(page.getByPlaceholder('Search Games...').filter({ visible: true })).toHaveValue('Fixture Alpine');
   await expect(page.locator('main a[href="/games/201"]')).toBeVisible();
   await expect(page.locator('main a[href="/games/200"]')).toHaveCount(0);
 });
 
 test('pagination carries effective preferences into the catalog URL', async ({ page }) => {
-  await page.goto('/about');
+  await page.goto('/');
   await page.evaluate(() => {
     localStorage.setItem('gamesPage_sortBy', JSON.stringify('name'));
   });
@@ -72,8 +72,8 @@ test('clipboard actions and edits to identity mappings work from the owner menu'
     await page.goto('/admin?section=accounts');
     await page.getByRole('button', { name: 'Edit First fixture player' }).click();
     await expect(page.getByLabel('Steam ID', { exact: true })).toHaveValue(firstSteamId);
-    await expect(page.getByLabel('Nickname (optional)', { exact: true })).toHaveValue(original.nickname);
-    await page.getByLabel('Nickname (optional)', { exact: true }).fill('Edited fixture owner');
+    await expect(page.getByLabel('Nickname (Optional)', { exact: true })).toHaveValue(original.nickname);
+    await page.getByLabel('Nickname (Optional)', { exact: true }).fill('Edited fixture owner');
     await page.getByRole('button', { name: 'Save Account' }).click();
     await expect(page.getByRole('row').filter({ hasText: 'Edited fixture owner' })).toBeVisible();
     await page.goto('/games/200');
@@ -87,7 +87,7 @@ test('clipboard actions and edits to identity mappings work from the owner menu'
 });
 
 test('prerenders public shells and serves hashed assets with production cache headers', async ({ page }) => {
-  for (const [route, heading] of [['/', 'Welcome to NerdHub'], ['/games', 'Game Library'], ['/about', 'System Info']]) {
+  for (const [route, heading] of [['/', 'Welcome to NerdHub'], ['/games', 'Game Library']]) {
     const response = await page.request.get(route);
     expect(response.status()).toBe(200);
     expect(response.headers()['cache-control']).toBe('no-cache');

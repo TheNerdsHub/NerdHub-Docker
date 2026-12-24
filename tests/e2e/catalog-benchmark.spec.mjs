@@ -32,6 +32,7 @@ test('catalog benchmark', async ({ page }) => {
       const warmup = await get(params);
       expect(warmup.items).toHaveLength(params.search ? 11 : 48);
       expect(warmup.total).toBe(!params.includeTotal ? null : params.search ? 11 : (params.hideNoPrice ? 5056 : 5057) - merges);
+      expect(warmup.unfilteredTotal).toBe(params.includeTotal ? 5057 - merges : null);
       const times = [];
       for (let repeat = 0; repeat < 7; repeat++) {
         const start = performance.now();

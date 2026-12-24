@@ -21,8 +21,8 @@ async function check(page, name, width, height, columns) {
     clipped: [...document.querySelectorAll('.panel,.game-card,.table-wrap,fieldset,legend,button,.section-heading,h1,h2,.library-results,main nav')]
       .filter(el => el.clientWidth > 0 && el.scrollWidth - el.clientWidth > 2)
       .map(el => [el.className, el.innerText.slice(0, 50), el.scrollWidth, el.clientWidth]),
-    columns: document.querySelector('.games-grid') ?
-      getComputedStyle(document.querySelector('.games-grid')).gridTemplateColumns.split(' ').length : null,
+    columns: document.querySelector('.games-grid, .quote-grid') ?
+      getComputedStyle(document.querySelector('.games-grid, .quote-grid')).gridTemplateColumns.split(' ').length : null,
     cardWidth: document.querySelector('.game-card')?.getBoundingClientRect().width,
     body: getComputedStyle(document.body).fontSize,
     title: getComputedStyle(document.querySelector('h1')).fontSize,
@@ -79,6 +79,18 @@ test('responsive grid, long names, populated account and quote tables, profile a
       await page.getByRole('button', { name: 'Expand Filters' }).click();
     }
   }
+  await page.goto('/quotes');
+  await expect(page.locator('.quote-grid article').first()).toBeVisible();
+  metrics.quoteGrid = [];
+  for (const [width, height, columns] of [...sizes, [2560, 1440, 6]]) {
+    metrics.quoteGrid.push(await check(page, 'quote-grid', width, height, columns));
+    if (width >= 1920) {
+      const shell = await page.locator('main').boundingBox();
+      expect(shell.x).toBe(16);
+      expect(shell.width).toBe(width - 32);
+    }
+  }
+  expect(metrics.games.at(-1).cardWidth).toBeGreaterThan(metrics.games.at(-2).cardWidth);
   for (const [name, path, ready] of [
     ['detail', '/games/200', () => page.getByRole('heading', { name: long })],
     ['accounts', '/admin?section=accounts', () => page.getByRole('button', { name: 'Edit First fixture player' })],
@@ -172,7 +184,7 @@ test('mobile quote search clears the pending query, keeps Close visible and rest
   await expect(permalink).toBeVisible();
   const path = await permalink.getAttribute('href');
   await page.goto(path);
-  await expect(page.locator('.library-heading')).toContainText('1 Quote');
+  await expect(page.locator('.library-heading')).toContainText(/1\/\d+ Quotes/);
 });
 
 test('unavailable artwork has a loaded card fallback and leaves no empty detail column', async ({ page }) => {
@@ -308,28 +320,28 @@ test('admin can publish a reported mod-only game with a host and verify it in Ga
     await page.goto('/game-night');
     await page.getByLabel('First fixture player').check();
     await page.getByLabel('Second fixture player').check();
-    await page.getByLabel('Include unverified games').check();
+    await page.getByLabel('Include Unverified Games').check();
     await page.getByRole('button', { name: 'Find Games' }).click();
     await expect(page.getByRole('article').filter({ hasText: name })).toContainText('Check multiplayer and group size');
     await page.goto('/games/' + id);
-    await page.getByText('Suggest a mode or report an issue').click();
-    await page.getByLabel('What have you tried?').fill('2 players using the host patch');
+    await page.getByText('Suggest a Mode or Report an Issue').click();
+    await page.getByLabel('What Have You Tried?').fill('2 players using the host patch');
     await page.getByRole('button', { name: 'Send for Review' }).click();
     await expect(page.getByText('Sent to the admins for review.')).toBeVisible();
     await page.goto('/admin?section=games&tool=party');
     const row = page.getByRole('article').filter({ hasText: name });
     await expect(row).toContainText('2 players using the host patch');
     await row.getByRole('button', { name: 'Review Mode' }).click();
-    await row.getByLabel('How can people play?').selectOption({ label: 'Mod only' });
-    await row.getByLabel('Mod maximum').fill('2');
-    await row.getByLabel('Mod name').fill('Arcade bridge');
-    await row.getByLabel('Tested version').fill('1.5');
-    await row.getByLabel('Setup guide').fill('https://example.org/play');
-    await row.getByLabel('Who installs it?').selectOption({ label: 'Host only' });
-    await row.getByLabel('One owner can host').check();
+    await row.getByLabel('How Can People Play?').selectOption({ label: 'Mod Only' });
+    await row.getByLabel('Mod Maximum').fill('2');
+    await row.getByLabel('Mod Name').fill('Arcade bridge');
+    await row.getByLabel('Tested Version').fill('1.5');
+    await row.getByLabel('Setup Guide').fill('https://example.org/play');
+    await row.getByLabel('Who Installs It?').selectOption({ label: 'Host Only' });
+    await row.getByLabel('One Owner Can Host').check();
     for (const [width, height] of [[320, 640], [768, 1024], [1440, 900]]) {
       await page.setViewportSize({ width, height });
-      await row.getByLabel('How can people play?').scrollIntoViewIfNeeded();
+      await row.getByLabel('How Can People Play?').scrollIntoViewIfNeeded();
       await check(page, 'party-review', width, height);
     }
     await row.getByRole('button', { name: 'Save Party Settings' }).click();
@@ -355,7 +367,7 @@ test('admin can publish a reported mod-only game with a host and verify it in Ga
     }
     await page.getByRole('combobox', { name: 'Mods', exact: true }).selectOption('off');
     await page.getByRole('button', { name: 'Find Games' }).click();
-    await expect(page.locator('.results h2').first()).toContainText('players');
+    await expect(page.locator('.results h2').first()).toContainText('Players');
     await expect(match).toHaveCount(0);
   } finally {
     await expect(await page.request.delete('/api/Games/by-id/' + id, { headers })).toBeOK();
@@ -476,27 +488,33 @@ test('an admin can preview, edit the second edition and undo a merge on a narrow
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: /Keep Midnight Scramble \(/ }).click();
     await page.getByRole('button', { name: /Merge Midnight Scramble Deluxe/ }).click();
-    const dialog = page.getByRole('dialog', { name: 'Review merge' });
+    const dialog = page.getByRole('dialog', { name: 'Review Merge' });
     await expect(dialog).toContainText('Midnight Scramble Deluxe');
     await check(page, 'preview', 390, 844);
     await dialog.getByRole('button', { name: 'Confirm Merge' }).click();
     await expect(page.getByText('Merged Midnight Scramble Deluxe into Midnight Scramble.')).toBeVisible();
     await page.getByRole('button', { name: 'Party Settings' }).click();
-    await page.getByLabel('Edition to review').selectOption(added[1]);
-    await page.getByLabel('How can people play?').selectOption('Mod only');
-    await page.getByLabel('Mod name').fill('Shared Screen');
-    await page.getByLabel('One owner can host').check();
+    await page.getByLabel('Edition to Review').selectOption(added[1]);
+    await page.getByLabel('How Can People Play?').selectOption('Mod Only');
+    await page.getByLabel('Mod Name').fill('Shared Screen');
+    await page.getByLabel('One Owner Can Host').check();
     await check(page, 'edition-admin', 390, 844);
     await page.getByRole('button', { name: 'Save Party Settings' }).click();
     await expect(page.getByText(/Party settings saved for Midnight Scramble Deluxe/)).toBeVisible();
     await page.goto('/games/' + added[0]);
     await expect(page.getByText('Shared Screen', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Edit Party Play' }).click();
+    await page.getByLabel('Edition to Review').selectOption(added[1]);
+    await expect(page.getByLabel('Mod Name')).toHaveValue('Shared Screen');
+    await page.getByLabel('Tested Version').fill('2.0');
+    await page.getByRole('button', { name: 'Save Party Settings' }).click();
+    await expect(page.getByRole('region', { name: 'Party Play' })).toContainText('Shared Screen 2.0');
     const guest = await browser.newPage({ ignoreHTTPSErrors: true });
     try {
       await restrictNetwork(guest.context());
       await guest.goto('/games/' + added[0]);
       await expect(guest.getByText('Shared Screen', { exact: true })).toBeVisible();
-      await expect(guest.getByText('Suggest a mode or report an issue')).toHaveCount(0);
+      await expect(guest.getByText('Suggest a Mode or Report an Issue')).toHaveCount(0);
     } finally {
       await guest.close();
     }
@@ -509,7 +527,7 @@ test('an admin can preview, edit the second edition and undo a merge on a narrow
     await expect(merge).toContainText('Undone by');
     const read = async id => (await page.request.get('/api/Games/by-id/' + id)).json();
     expect((await read(added[0])).partyPlay ?? null).toBeNull();
-    expect((await read(added[1])).partyPlay.mod.name).toBe('Shared Screen');
+    expect((await read(added[1])).partyPlay.mod).toMatchObject({ name: 'Shared Screen', version: '2.0' });
   } finally {
     for (const id of added) await page.request.delete('/api/Games/by-id/' + id, { headers });
   }

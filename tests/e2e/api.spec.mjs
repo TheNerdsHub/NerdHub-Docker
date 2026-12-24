@@ -371,10 +371,10 @@ test.describe('Every registered HTTP endpoint', () => {
           steamOffer: { price: { final: 1299 }, url: 'https://store.steampowered.com/app/201' } });
         for (const sort of ['owners', 'name', 'appid', 'price', 'discount', 'lastModified']) {
           const byName = await get('anon', '/api/catalog', { params: { search: 'Alpine', sort } });
-          expect(byName.total, sort).toBe(1);
+          expect(byName, sort).toMatchObject({ total: 1, unfilteredTotal: 56 });
           expect(byName.items).toMatchObject([{ id: alpha.id, priceOverview: { final: 1999 } }]);
           const byEdition = await get('anon', '/api/catalog', { params: { search: '201', sort, onlyOnSale: true } });
-          expect(byEdition.total, sort).toBe(1);
+          expect(byEdition, sort).toMatchObject({ total: 1, unfilteredTotal: 56 });
           expect(byEdition.items).toMatchObject([{ id: alpha.id, priceStore: 'GOG', priceOverview: { final: 999 } }]);
           const combined = await get('anon', '/api/catalog', { params: {
             genres: 'Adventure', owners: secondSteamId, multiOwner: true, sort, descending: false,
@@ -382,7 +382,8 @@ test.describe('Every registered HTTP endpoint', () => {
           expect(combined, sort).toMatchObject({ total: 1, items: [{ id: alpha.id }] });
         }
         const exact = (await get('anon', '/api/catalog', { params: { search: '201' } })).items;
-        expect(exact).toMatchObject([{ id: alpha.id, matchedAppId: 201, priceStore: 'GOG', priceOverview: { final: 999 }, priceExpiry: expect.any(String) }]);
+        expect(exact).toMatchObject([{ id: alpha.id, matchedAppId: 201, priceStore: 'GOG', priceOverview: { final: 999 },
+          priceExpiry: expect.any(String), partyPlay: { mod: { name: 'Twin' } } }]);
         expect((await get('anon', '/api/catalog', { params: { search: '200' } })).items)
           .toMatchObject([{ id: alpha.id, priceOverview: { final: 1999 } }]);
         expect((await get('anon', '/api/catalog', { params: { genres: 'Adventure', search: 'Alpine' } })).items)
@@ -491,10 +492,10 @@ test.describe('Every registered HTTP endpoint', () => {
 
   test('catalog search, paging, filters, detail and playtime', async () => {
     const page = await get('anon', '/api/catalog');
-    expect(page).toMatchObject({ total: 57, hasMore: true });
+    expect(page).toMatchObject({ total: 57, unfilteredTotal: 57, hasMore: true });
     expect(page.items).toHaveLength(48);
     const next = await get('anon', '/api/catalog', { params: { page: 2, includeTotal: false } });
-    expect(next).toMatchObject({ total: null, hasMore: false });
+    expect(next).toMatchObject({ total: null, unfilteredTotal: null, hasMore: false });
     expect(next.items).toHaveLength(9);
     expect(new Set([...page.items, ...next.items].map(item => item.id)).size).toBe(57);
     const byPrice = await get('anon', '/api/catalog', {
@@ -508,6 +509,7 @@ test.describe('Every registered HTTP endpoint', () => {
     const filtered = await get('anon', '/api/catalog', {
       params: { genres: 'Action', categories: 'Multi-player', owners: [firstSteamId, secondSteamId], onlyOnSale: true },
     });
+    expect(filtered).toMatchObject({ total: 1, unfilteredTotal: 57 });
     expect(filtered.items.map(game => game.appid)).toEqual([200]);
     expect((await get('anon', '/api/catalog', { params: { search: 200 } })).items[0].name).toBe('Fixture Alpha');
     expect((await get('anon', '/api/catalog', { params: { search: '.*' } })).items).toEqual([]);
@@ -678,11 +680,13 @@ test.describe('Every registered HTTP endpoint', () => {
     }
     expect((await get('bot', '/api/Quotes/filters', { params: { guildId: other } })).persons).toEqual(['Other']);
     expect((await get('member', '/api/Quotes/page', { params: { quote: foreign.id } })).total).toBe(1);
+    const scoped = await get('member', '/api/Quotes/page', { params: { guildId: other, search: 'no-such-result' } });
+    expect(scoped).toMatchObject({ total: 0, unfilteredTotal: 1 });
     expect((await get('member', '/api/Quotes/page', { params: { guildId: other } })).items.map(item => item.id)).toEqual([foreign.id]);
     expect((await get('member', '/api/Quotes/filters')).persons).toContain('Other');
     await call('admin', 'DELETE', '/api/Quotes/{id}', 204, { path: { id: foreign.id } });
     const page = await get('member', '/api/Quotes/page');
-    expect(page).toMatchObject({ total: 53, hasMore: true });
+    expect(page).toMatchObject({ total: 53, unfilteredTotal: 53, hasMore: true });
     expect(page.items).toHaveLength(48);
     const last = await get('member', '/api/Quotes/page', { params: { page: 2, includeTotal: false } });
     expect(last).toMatchObject({ total: null, hasMore: false });
@@ -691,6 +695,7 @@ test.describe('Every registered HTTP endpoint', () => {
       search: 'Seed quote', persons: 'Alice', channels: 'lounge', sort: 'quotedPersons',
       from: '2024-04-03T12:00:00Z', before: '2024-04-03T12:02:00Z',
     } });
+    expect(timeFiltered).toMatchObject({ total: 1, unfilteredTotal: 53 });
     expect(timeFiltered.items.map(item => item.quoteText)).toEqual(['Seed quote 00']);
     expect(await get('member', '/api/Quotes/filters')).toEqual({
       persons: ['Alice', 'Bob', 'Legacy'], submitters: ['Fixture submitter', 'Unscoped'], channels: ['general', 'lounge'],

@@ -102,6 +102,9 @@ test('metadata review blacklists an exact Playnite entry and advances to the nex
     await page.getByRole('button', { name: 'Blacklist and Delete', exact: true }).click();
     await expect(page.getByRole('heading', { name: `Match ${next}` })).toBeVisible();
     await page.getByRole('link', { name: 'Blacklist', exact: true }).click();
+    await expect(page.getByRole('heading', { name: /Non-Steam Blacklist/ })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Non-Steam Blacklist', exact: true }).click();
+    await expect(page.getByRole('searchbox', { name: 'Search Blacklist by App ID' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: `Remove ${title} from Non-Steam Blacklist` })).toBeVisible();
     expect((await page.request.get(`/api/Games/by-id/${removedId}`)).status()).toBe(404);
     expect(await importRows('A Renamed Review Fixture,gog,metadata-review-id\n'))
@@ -299,7 +302,7 @@ test('home changes from sign-in prompt to daily quote and keeps configured commu
   await expect(page.getByText('member@example.test')).toBeVisible();
   const signedOut = page.waitForResponse(response =>
     response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/session/logout');
-  await page.getByRole('main').getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.getByRole('main').getByRole('button', { name: 'Sign Out', exact: true }).click();
   expect((await signedOut).status()).toBe(200);
   await expect(page).toHaveURL(`${app}/`);
   await expect(page.getByRole('button', { name: 'Sign In to See the Quote' })).toBeVisible();
@@ -332,7 +335,7 @@ test('quote controls and long facet labels stay inside the sidebar', async ({ pa
 test('quote date, person, and channel filters combine with paging and table sorting', async ({ page }) => {
   await signIn(page, 'member');
   await page.goto('/quotes');
-  const initialCount = await page.getByText(/^\d+ Quotes$/).innerText();
+  const initialCount = await page.getByText(/^(\d+)\/\1 Quotes$/).innerText();
   await page.getByRole('button', { name: 'Next' }).click();
   await expect(page).toHaveURL(`${app}/quotes?page=2`);
   await expect(page.getByText('Page 2 of 2')).toBeVisible();
@@ -355,7 +358,7 @@ test('quote date, person, and channel filters combine with paging and table sort
   });
   await page.getByLabel('Through Date').fill('2024-04-03');
   await dates;
-  await expect(page.getByText('26 Quotes', { exact: true })).toBeVisible();
+  await expect(page.getByText(`26/${initialCount.split('/')[1]}`, { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Table' }).click();
   await expect(page).toHaveURL(url => url.searchParams.get('view') === 'table'
     && url.searchParams.get('channels') === 'lounge' && url.searchParams.get('through') === '2024-04-03');
@@ -378,19 +381,19 @@ test('admin mapping, library selection and input validation work through the job
   await expect(page.getByRole('row').filter({ hasText: 'FirstPlayer' })).toBeVisible();
   await page.getByLabel('Steam ID', { exact: true }).fill('76561198000000083');
   await page.getByLabel('Username', { exact: true }).fill('BrowserMapper');
-  await page.getByLabel('Nickname (optional)', { exact: true }).fill('Browser Mapped User');
+  await page.getByLabel('Nickname (Optional)', { exact: true }).fill('Browser Mapped User');
   await page.getByRole('button', { name: 'Save Account' }).click();
   await expect(page.getByRole('cell', { name: 'Browser Mapped User', exact: true })).toBeVisible();
   await expect(page.getByLabel('Steam ID', { exact: true })).toHaveValue('');
   await page.getByRole('button', { name: 'Select All', exact: true }).click();
   await page.getByRole('button', { name: /Use \d+ Selected Accounts? for Library Update/ }).click();
-  const steam = page.getByLabel('Steam IDs (comma separated)', { exact: true });
+  const steam = page.getByLabel('Steam IDs (Comma Separated)', { exact: true });
   await expect(steam).toHaveValue(new RegExp(firstSteamId));
   await page.getByRole('button', { name: 'Clear All' }).click();
   await expect(page.getByRole('button', { name: /Use \d+ Selected Accounts? for Library Update/ })).toHaveCount(0);
 
   await steam.fill(firstSteamId);
-  const apps = page.getByLabel('App IDs (optional, comma separated)', { exact: true });
+  const apps = page.getByLabel('App IDs (Optional, Comma Separated)', { exact: true });
   await apps.fill('200oops');
   await page.getByRole('button', { name: 'Update Libraries' }).click();
   await expect(page.getByText(/App IDs must be positive whole numbers/)).toBeVisible();
@@ -447,7 +450,7 @@ test('admin sees expired jobs, submits a scoped refresh, and sees a bulk refresh
 test('admins can exclude individual failed games before blacklisting', async ({ page }) => {
   await signIn(page, 'admin');
   await page.goto('/admin?section=accounts');
-  await page.getByLabel('Steam IDs (comma separated)', { exact: true }).fill('76561198000000089');
+  await page.getByLabel('Steam IDs (Comma Separated)', { exact: true }).fill('76561198000000089');
   const sync = page.getByRole('button', { name: 'Update Libraries' });
   await sync.click();
   await page.getByRole('button', { name: 'Review Failed App IDs (2)' }).click({ timeout: 30000 });
@@ -472,7 +475,7 @@ test('admins can exclude individual failed games before blacklisting', async ({ 
   await expect(page.getByText('App ID 780003 is no longer blacklisted.')).toBeVisible();
   await expect(remove).toHaveCount(0);
   await page.goto('/admin?section=accounts');
-  await page.getByLabel('Steam IDs (comma separated)', { exact: true }).fill('76561198000000089');
+  await page.getByLabel('Steam IDs (Comma Separated)', { exact: true }).fill('76561198000000089');
   await sync.click();
   await expect(page.getByRole('button', { name: 'Review Failed App IDs (2)' })).toBeVisible({ timeout: 30000 });
 });

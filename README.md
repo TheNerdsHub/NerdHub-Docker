@@ -176,8 +176,8 @@ measurements, and output.
 
 ## Publishing and Rollout
 
-The About page shows deployed and published versions for the unified app and
-Discord bot. It checks the GHCR images tagged `latest` and caches published
+**Admin → About** (`/admin?section=about`) shows deployed and published versions for the unified app and
+Discord bot. A green check marks **Up to Date** and a red X marks **Update Available**. It checks the GHCR images tagged `latest` and caches published
 versions for five minutes. The app reads the deployed Discord version on the
 Compose network.
 
