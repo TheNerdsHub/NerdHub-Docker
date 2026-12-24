@@ -1,0 +1,89 @@
+#!/bin/sh
+# Installed as /usr/local/sbin/nerdhub-app-action on the NerdHub VM.
+set -eu
+export PATH=/usr/bin:/bin
+exec </dev/null
+cd /home/poadmin/NerdHub-Docker
+
+compose() {
+    env -i HOME=/home/poadmin PATH=/usr/bin:/bin \
+        APP_IMAGE=ghcr.io/thenerdshub/nerdhub-app:latest \
+        DISCORD_IMAGE=ghcr.io/thenerdshub/nerdhub-discord:latest \
+        docker compose -p nerdhub-docker --env-file .env -f docker-compose.yml "$@"
+}
+
+ready() {
+    curl -q -fsS --noproxy '*' --max-time 5 http://127.0.0.1:9004/api/Version/ready 2>/dev/null |
+        python3 -I -c '
+import json, re, sys
+data = json.load(sys.stdin)
+version = data.get("version", "")
+if data.get("status") != "Ready" or not re.fullmatch(r"[a-zA-Z0-9._-]{1,96}", version):
+    sys.exit(1)
+print("Ready", version)
+' 2>/dev/null
+}
+
+image_version() {
+    env -i HOME=/home/poadmin PATH=/usr/bin:/bin docker image inspect \
+        --format '{{range .Config.Env}}{{println .}}{{end}}' "ghcr.io/thenerdshub/nerdhub-$1:latest" |
+        sed -n 's/^VERSION=//p'
+}
+
+register_commands() {
+    compose exec -T discord node --input-type=module -e '
+import { execFileSync } from "node:child_process";
+import { REST, Routes } from "discord.js";
+const api = new REST().setToken(process.env.DISCORD_BOT_TOKEN);
+try {
+    const app = await api.get(Routes.oauth2CurrentApplication());
+    const current = await api.get(Routes.applicationCommands(app.id));
+    if (!current.some(command => command.name === "sharedgame")) {
+        throw new Error("Existing global command registration is missing");
+    }
+    execFileSync(process.execPath, ["dist/deploy-commands.js", app.id], { stdio: "ignore" });
+    const registered = await api.get(Routes.applicationCommands(app.id));
+    if (!registered.some(command => command.name === "sharedgame")) {
+        throw new Error("Discord registration could not be verified");
+    }
+    console.log("Registered", registered.length, "global Discord commands");
+} catch {
+    console.error("Discord registration failed. Run deploy again after checking the bot configuration.");
+    process.exitCode = 1;
+}
+'
+}
+
+case "${1:-}" in
+    status)
+        ready
+        ;;
+    deploy)
+        exec 9</usr/local/sbin/nerdhub-app-action
+        flock -n 9 || { echo 'Deploy already running.' >&2; exit 1; }
+
+        env -i HOME=/home/poadmin PATH=/usr/bin:/bin GIT_TERMINAL_PROMPT=0 git pull --ff-only
+        compose config --quiet
+        compose pull app discord
+        app_version=$(image_version app)
+        bot_version=$(image_version discord)
+        if [ -z "$app_version" ] || [ "$app_version" != "$bot_version" ]; then
+            echo 'App and Discord latest images are from different releases. Retry after both tags are updated.' >&2
+            exit 1
+        fi
+
+        compose up -d --no-deps --no-build --pull never --wait --wait-timeout 90 app
+        [ "$(ready)" = "Ready $app_version" ] || { echo 'App version failed readiness check.' >&2; exit 1; }
+
+        compose up -d --no-deps --no-build --pull never --wait --wait-timeout 90 discord
+        running_bot=$(compose exec -T discord node -p 'process.env.VERSION')
+        [ "$running_bot" = "$bot_version" ] || { echo 'Discord is running an unexpected version.' >&2; exit 1; }
+
+        register_commands
+        ready
+        printf 'Discord %s\n' "$running_bot"
+        ;;
+    *)
+        exit 2
+        ;;
+esac
