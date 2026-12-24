@@ -637,6 +637,55 @@ test.describe('Every registered HTTP endpoint', () => {
     expect((await get('bot', '/api/Games/get-all-usernames')).filter(row => row.discordId === discordId)).toHaveLength(1);
   });
 
+  test('Discord-only mappings rename quote bylines and can gain Steam later', async () => {
+    const route = '/api/Games/add-or-update-user-mapping';
+    const guildId = '200000000000000094';
+    const discordId = '1000000000000000094';
+    const mapping = { discordId, username: 'Quote contributor' };
+    const accountRows = async () => (await get('admin', '/api/Games/get-all-usernames'))
+      .filter(row => row.discordId === discordId);
+    for (const body of [{ username: 'No IDs', steamId: ' ', discordId: ' ' },
+      { ...mapping, discordId: 'bad-id' }, { ...mapping, steamId: '123' }]) {
+      await call('admin', 'POST', route, 400, { body });
+    }
+    await call('admin', 'POST', route, 409, { body: { ...mapping, discordId: firstDiscordId } });
+    const quote = await post('bot', '/api/Quotes', {
+      guildId, messageId: '300000000000000094', quoteText: 'A historical quote',
+      discordUserId: discordId, submitter: 'Old byline', quotedPersons: ['Someone else'],
+    }, 201);
+    try {
+      await post('admin', route, mapping);
+      expect((await get('member', '/api/Quotes/filters', { params: { guildId } })).submitters).toEqual([mapping.username]);
+      const second = { username: 'Second contributor', discordId: '1000000000000000096' };
+      await post('admin', route, second);
+      await post('admin', route, { ...mapping, steamId: '  ', nickname: 'New byline' });
+      await post('admin', route, { ...mapping, steamId: null, nickname: 'New byline' });
+      expect(await accountRows()).toMatchObject([{ steamId: null, nickname: 'New byline', canLinkAsAlt: false }]);
+      expect(await get('admin', '/api/Games/get-all-usernames'))
+        .toContainEqual(expect.objectContaining({ ...second, steamId: null }));
+      const grouped = await get('member', '/api/Quotes/page', {
+        params: { guildId, submitters: 'New byline', groupBy: 'submitter' },
+      });
+      expect(grouped.items).toMatchObject([{ id: quote.id, submitter: 'New byline', group: { label: 'New byline' } }]);
+      expect((await get('bot', '/api/Quotes/random', { params: { guildId } })).submitter).toBe('New byline');
+      expect((await get('anon', '/api/catalog/owners')).every(row => row.steamId && row.username !== 'New byline')).toBe(true);
+      expect((await get('member', '/api/steam/wishlists')).accounts.every(row => row.steamId && row.name !== 'New byline')).toBe(true);
+      expect(await post('bot', '/api/game-lookup/shared', {
+        participants: [discordId, firstDiscordId], discordIds: true,
+      })).toMatchObject({ unresolved: [discordId], users: [{ steamId: firstSteamId }] });
+
+      await call('admin', 'POST', route, 409, { body: { ...mapping, steamId: firstSteamId } });
+      const steamId = '76561198000000094';
+      await post('admin', route, { ...mapping, steamId, nickname: 'New byline' });
+      expect(await accountRows()).toMatchObject([{ steamId, nickname: 'New byline' }]);
+      expect(await get('anon', '/api/catalog/owners')).toContainEqual({ steamId, username: 'New byline' });
+      await call('admin', 'POST', route, 409, { body: mapping });
+      expect(await accountRows()).toMatchObject([{ steamId, nickname: 'New byline' }]);
+    } finally {
+      await call('admin', 'DELETE', '/api/Quotes/{id}', 204, { path: { id: quote.id } });
+    }
+  });
+
   test('alternate Steam accounts combine ownership and playtime until unlinked', async () => {
     const alternate = '76561198000000091';
     const primaryRoute = '/api/Games/accounts/{steamId}/primary';

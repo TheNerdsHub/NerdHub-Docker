@@ -388,6 +388,42 @@ test('quote date, person, and channel filters combine with paging and table sort
   await expect(page.getByText(initialCount, { exact: true })).toBeVisible();
 });
 
+test('admins can save and edit Discord-only members without adding them to Steam tools', async ({ page }) => {
+  await signIn(page, 'admin');
+  await page.goto('/admin?section=accounts');
+  const steam = page.getByLabel('Steam ID', { exact: true });
+  const discord = page.getByLabel('Discord ID', { exact: true });
+  const save = page.getByRole('button', { name: 'Save Account' });
+  const row = page.getByRole('row').filter({ hasText: 'DiscordWriter' });
+  await expect(steam).toHaveJSProperty('required', false);
+  await expect(discord).toHaveJSProperty('required', true);
+  await page.getByLabel('Username', { exact: true }).fill('DiscordWriter');
+  await discord.fill('1000000000000000095');
+  await save.click();
+  await expect(row).toContainText('Discord only');
+  await expect(row.getByRole('checkbox')).toHaveCount(0);
+  await row.getByRole('button', { name: 'Actions for DiscordWriter' }).click();
+  await expect(row.getByRole('menuitem', { name: 'Copy Discord ID' })).toBeVisible();
+  await expect(row.getByRole('menuitem', { name: /Steam ID|Games Search/ })).toHaveCount(0);
+  await row.getByRole('button', { name: 'Edit DiscordWriter' }).click();
+  await expect(steam).toBeEditable();
+  await expect(discord).toHaveValue('1000000000000000095');
+  await page.getByLabel('Nickname (Optional)').fill('Quote Writer');
+  await save.click();
+  await expect(row).toContainText('Quote Writer');
+  await page.reload();
+  await expect(row).toContainText('Quote Writer');
+  await page.getByRole('button', { name: 'Select All', exact: true }).click();
+  await page.getByRole('button', { name: /Use \d+ Selected Accounts? for Library Update/ }).click();
+  const ids = await page.getByLabel('Steam IDs (Comma Separated)').inputValue();
+  expect(ids.split(', ')).toEqual(expect.arrayContaining([firstSteamId, secondSteamId]));
+  expect(ids.split(', ').every(id => /^\d{17}$/.test(id))).toBe(true);
+  await page.goto('/admin?section=imports');
+  const owners = page.getByLabel('Library Owner');
+  await expect(owners.locator('option', { hasText: firstSteamId })).toHaveCount(1);
+  await expect(owners.locator('option', { hasText: 'Quote Writer' })).toHaveCount(0);
+});
+
 test('admin mapping, library selection and input validation work through the job queue', async ({ page }) => {
   await signIn(page, 'admin');
   await page.goto('/admin?section=accounts');

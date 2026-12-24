@@ -96,8 +96,9 @@ Keep access limited to trusted networks, especially when OIDC is off.
 
 Leave the OIDC settings blank for a trusted private network. Anyone who can reach
 the app can read and delete quotes, delete brackets, edit account mappings, and start updates.
-Use **Admin → Accounts** to associate each Steam ID with a Discord ID.
-The bot uses those mappings for shared games. Its API token is independent of OIDC.
+Use **Admin → Accounts** to link Steam and Discord IDs for shared games.
+For members who only log quotes, enter a username and Discord ID and leave
+Steam ID blank. The bot's API token is independent of OIDC.
 
 To require sign-in, set `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET`
 together. A partial configuration stops startup. With OIDC enabled, everyone can
