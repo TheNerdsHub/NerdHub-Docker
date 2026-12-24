@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { restrictNetwork, signIn } from './support.mjs';
+import { restrictNetwork, secondDiscordId, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
@@ -74,9 +74,104 @@ test('a conversation has a single permalink and one selection across both speake
     await expect(cards).toHaveCount(1);
     await expect(cards).toContainText('First speaker, Second speaker');
     await expect(page.getByRole('heading', { name: 'First speaker, Second speaker' })).toBeVisible();
+    await page.getByRole('button', { name: 'Edit Quotes' }).click();
+    await page.getByRole('button', { name: 'Select All Visible' }).click();
+    await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+    await expect(cards.getByRole('checkbox')).toBeChecked();
   } finally {
     await page.request.delete('/api/Quotes/' + id, { headers });
   }
+});
+
+test('Select All Visible archives exactly 133 filtered submissions and restores them from a later page', async ({ page }) => {
+  const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+  const ids = [];
+  const button = name => page.getByRole('button', { name, exact: true });
+  const panel = page.getByRole('tabpanel');
+  const selected = count => page.getByText(count + ' selected', { exact: true });
+  const submitter = 'submitters=Second+fixture+player';
+  const save = async archived => {
+    const request = page.waitForRequest(req => req.url().endsWith('/api/Quotes/archive') && req.method() === 'PUT');
+    page.once('dialog', dialog => dialog.accept());
+    await button(archived ? 'Archive Selected' : 'Restore Selected').click();
+    const body = (await request).postDataJSON();
+    expect(body.archived).toBe(archived);
+    expect(body.ids.toSorted()).toEqual(ids.toSorted());
+    await expect(page.getByText((archived ? 'Archived' : 'Restored') + ' 133 quotes.')).toBeVisible();
+  };
+  try {
+    // Same stored submitter as the seed quotes, but a different mapped Discord account.
+    for (let i = 0; i < 133; i++) {
+      const response = await page.request.post('/api/Quotes', { headers, data: {
+        quoteText: 'Filtered submission ' + i, submitter: 'Fixture submitter', discordUserId: secondDiscordId,
+        quotedPersons: i === 0 ? ['Alice', 'Bob'] : ['Alice'],
+      } });
+      await expect(response).toBeOK();
+      ids.push((await response.json()).id);
+    }
+    await page.goto('/quotes?' + submitter);
+    await button('Edit Quotes').click();
+    await expect(panel.getByRole('checkbox')).toHaveCount(48);
+    await expect(button('Select All Visible')).toHaveAccessibleDescription(/all 133 matches across pages/);
+    await page.getByLabel('Select All Quotes by Person').selectOption('Legacy');
+    await expect(selected(1)).toBeVisible();
+    await button('Select All Visible').click();
+    await expect(selected(133)).toBeVisible();
+    await expect(panel.getByRole('checkbox', { checked: true })).toHaveCount(48);
+    await button('Load More').scrollIntoViewIfNeeded();
+    await expect(panel.getByRole('checkbox', { checked: true })).toHaveCount(96);
+    await panel.getByRole('checkbox').last().uncheck();
+    await expect(selected(132)).toBeVisible();
+    await button('Select All Visible').click();
+    await expect(selected(133)).toBeVisible();
+    await save(true);
+    await expect(panel.getByText('No matching quotes.')).toBeVisible();
+    await expect(button('Select All Visible')).toBeDisabled();
+
+    await page.goto('/quotes?archived=true&view=table&page=3&' + submitter);
+    await button('Edit Quotes').click();
+    await expect(panel.getByRole('checkbox')).toHaveCount(38);
+    await button('Select All Visible').click();
+    await expect(selected(133)).toBeVisible();
+    await save(false);
+  } finally {
+    for (const id of ids) await page.request.delete('/api/Quotes/' + id, { headers });
+  }
+});
+
+test('Select All Visible rejects stale counts and cancels pending selections when filters change', async ({ page }) => {
+  await signIn(page, 'admin');
+  await page.goto('/quotes?q=Seed+quote');
+  await page.getByRole('button', { name: 'Edit Quotes' }).click();
+  const select = page.getByRole('button', { name: 'Select All Visible' });
+  const archive = page.getByRole('button', { name: 'Archive Selected' });
+  const endpoint = '**/api/Quotes/selection/visible?*';
+  await page.route(endpoint, route => route.fulfill({ json: [] }), { times: 1 });
+  await select.click();
+  await expect(page.getByRole('alert')).toContainText('The matching quotes changed');
+  await expect(archive).toBeDisabled();
+
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  await page.route(endpoint, async route => {
+    const response = await route.fetch();
+    await wait;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await select.click();
+    await expect(page.getByText('Selecting…', { exact: true })).toBeVisible();
+    await expect(select).toBeDisabled();
+    await page.getByRole('searchbox').fill('Seed quote 00');
+    await expect(page.getByRole('tabpanel').getByRole('checkbox')).toHaveCount(1);
+  } finally {
+    release();
+  }
+  await expect(page.getByText('0 selected', { exact: true })).toBeVisible();
+  await expect(archive).toBeDisabled();
+  await select.click();
+  await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+  await expect(page.getByRole('tabpanel').getByRole('checkbox')).toBeChecked();
 });
 
 test('a long grid combines overlapping batches and drops a pending load after a filter change', async ({ page }) => {

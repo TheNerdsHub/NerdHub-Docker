@@ -193,6 +193,7 @@ test('quote edit controls and the speaker merge dialog fit narrow and wide layou
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto('/quotes?persons=Alice');
   await page.getByRole('button', { name: 'Edit Quotes', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Select All Visible', exact: true })).toBeEnabled();
   const selectAll = page.getByRole('button', { name: 'Select All By Alice', exact: true });
   await expect(selectAll).toHaveText('Select All By Alice');
   await selectAll.click();

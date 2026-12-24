@@ -846,6 +846,7 @@ test.describe('Every registered HTTP endpoint', () => {
         await call(role, 'GET', '/api/Quotes/archived/page', status, { params });
         await call(role, 'GET', '/api/Quotes/archived/filters', status, { params });
         await call(role, 'GET', '/api/Quotes/selection', status, selection);
+        await call(role, 'GET', '/api/Quotes/selection/visible', status, { params });
         await call(role, 'PUT', '/api/Quotes/archive', status, { body });
       }
       await call('admin', 'PUT', '/api/Quotes/archive', 400, { body, csrf: false });
@@ -854,6 +855,8 @@ test.describe('Every registered HTTP endpoint', () => {
       expect(await change(ids, true)).toEqual({ changed: 1 });
       expect(await change(ids, true)).toEqual({ changed: 0 });
       expect(await get('admin', '/api/Quotes/selection', selection)).toEqual([]);
+      expect(await get('admin', '/api/Quotes/selection/visible', { params })).toEqual([second.id]);
+      expect(await get('admin', '/api/Quotes/selection/visible', { params: { ...params, archived: true } })).toEqual(ids);
       expect(await get('admin', '/api/Quotes/selection', { params: { ...selection.params, archived: true } })).toEqual(ids);
       for (const role of ['bot', 'member', 'admin']) {
         expect(await get(role, '/api/Quotes/page', { params: { ...params, quote: quote.id, archived: true } }))
@@ -919,6 +922,7 @@ test.describe('Every registered HTTP endpoint', () => {
           quoteText: 'Original wording', quotedPersons: ['Alexander'], group: { label: 'Alexander', total: 3 },
         });
         expect((await get('admin', '/api/Quotes/selection', { params: { guildId, person: persons } })).sort()).toEqual([...ids].sort());
+        expect((await get('admin', '/api/Quotes/selection/visible', { params: { guildId, persons } })).sort()).toEqual([...ids].sort());
       }
       expect((await get('bot', '/api/Quotes/page', { params: { guildId, search: 'Alexander' } })).total).toBe(3);
       for (const path of ['daily', 'random'])
@@ -966,12 +970,14 @@ test.describe('Every registered HTTP endpoint', () => {
     const last = await get('member', '/api/Quotes/page', { params: { page: 2, includeTotal: false } });
     expect(last).toMatchObject({ total: null, hasMore: false });
     expect(last.items).toHaveLength(5);
-    const timeFiltered = await get('member', '/api/Quotes/page', { params: {
+    const filters = {
       search: 'Seed quote', persons: 'Alice', channels: 'lounge', sort: 'quotedPersons',
       from: '2024-04-03T12:00:00Z', before: '2024-04-03T12:02:00Z',
-    } });
+    };
+    const timeFiltered = await get('member', '/api/Quotes/page', { params: filters });
     expect(timeFiltered).toMatchObject({ total: 1, unfilteredTotal: 53 });
     expect(timeFiltered.items.map(item => item.quoteText)).toEqual(['Seed quote 00']);
+    expect(await get('admin', '/api/Quotes/selection/visible', { params: filters })).toEqual([timeFiltered.items[0].id]);
     expect(await get('member', '/api/Quotes/filters')).toEqual({
       persons: ['Alice', 'Bob', 'Legacy'], submitters: ['First fixture player', 'Unscoped'], channels: ['general', 'lounge'],
     });
