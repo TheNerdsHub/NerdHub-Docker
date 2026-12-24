@@ -132,7 +132,9 @@ The app defaults to `http://127.0.0.1:9004`. The app container uses secure login
 
 ### Quote archive and optional settings maintenance
 
-The website shows every quote in this installation, including older quotes without a server ID. Use the channel filter to narrow the archive. Discord commands search only the invoking server.
+The main library shows active quotes across the installation, including older quotes without a server ID. Discord commands search only active quotes in the invoking server. Archived quotes stay out of search, random results and Quote of the Day. The separate **Archived Quotes** view and speaker merges follow the admin policy. Without OIDC, every browser has admin access.
+
+Back up the complete `NH-Quotes` database. Visibility is stored on each quote, while reversible speaker merges are stored in `speaker-aliases`. Existing records require no migration. Use an app version that understands archive visibility when restoring a backup with archived quotes.
 
 The app selects the newest monitoring configuration per server. If older installations have redundant settings, pause writers and make a verified backup first. Run [maintenance/quote-categories.js](maintenance/quote-categories.js) using an authorized `mongosh` connection with `--file`. The default is a dry run. Review its counts. For an intentional cleanup set `NERDHUB_CATEGORY_APPLY=yes` on that invocation only. It archives and checks each superseded configuration in `NH-Quotes.quote-category-archive` before removing it from the active collection, then builds a unique guild index. A second dry run should show zero redundant settings. This procedure leaves quote text and guild assignments untouched.
 

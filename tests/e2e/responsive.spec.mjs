@@ -155,6 +155,27 @@ test('owner and shared facet triggers retain highlight after close, Back, reload
   await expect(page.locator('.game-card')).toHaveCount(48);
 });
 
+test('quote edit controls and the speaker merge dialog fit narrow and wide layouts', async ({ page }) => {
+  await signIn(page, 'admin');
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto('/quotes?persons=Alice');
+  await page.getByRole('button', { name: 'Edit Quotes', exact: true }).click();
+  await page.getByRole('button', { name: 'Select all by Alice', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Archive selected' })).toBeEnabled();
+  await check(page, 'quote-edit', 320, 568, 1);
+  await check(page, 'quote-edit', 1280, 800, 4);
+  await page.getByRole('button', { name: 'Merge speakers', exact: true }).click();
+  await page.getByLabel('Alias to merge').selectOption('Alice');
+  await page.getByLabel('Name to keep').selectOption('Bob');
+  await check(page, 'quote-merge', 1280, 800, 4);
+  await check(page, 'quote-merge', 320, 568, 1);
+  await expect(page.getByRole('button', { name: 'Merge names' })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('group', { name: 'Edit selected quotes' })).toHaveCount(0);
+});
+
 test('mobile quote search clears the pending query, keeps Close visible and restores focus', async ({ page }) => {
   await signIn(page, 'admin');
   await page.setViewportSize({ width: 320, height: 568 });

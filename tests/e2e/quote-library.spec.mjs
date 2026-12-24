@@ -1,0 +1,164 @@
+import { test, expect } from '@playwright/test';
+import { restrictNetwork, signIn } from './support.mjs';
+
+test.beforeEach(async ({ context }) => restrictNetwork(context));
+
+test('a conversation has a single permalink and one selection across both speakers', async ({ page }) => {
+  const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+  const quoteText = 'Shared conversation with two speakers';
+  const created = await page.request.post('/api/Quotes', { headers, data: {
+    quoteText, submitter: 'Fixture logger', quotedPersons: ['First speaker', 'Second speaker'],
+  } });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  try {
+    await page.goto('/quotes?q=' + encodeURIComponent(quoteText));
+    const cards = page.locator('.quote-grid article');
+    await expect(cards).toHaveCount(2);
+    await page.getByRole('button', { name: 'Edit Quotes' }).click();
+    await cards.first().getByRole('checkbox').check();
+    await expect(cards.last().getByRole('checkbox')).toBeChecked();
+    await expect(page.getByText('1 selected', { exact: true })).toBeVisible();
+    await cards.last().getByRole('link', { name: 'Permalink' }).click();
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText('First speaker, Second speaker');
+    await expect(page.getByRole('heading', { name: 'First speaker, Second speaker' })).toBeVisible();
+  } finally {
+    await page.request.delete('/api/Quotes/' + id, { headers });
+  }
+});
+
+test('a long grid combines overlapping batches and drops a pending load after a filter change', async ({ page }) => {
+  await signIn(page, 'member');
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  const pages = [];
+  await page.route('**/api/Quotes/page?*', async route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('search') !== 'Long list') return route.continue();
+    const number = Number(params.get('page'));
+    pages.push(number);
+    if (number === 5) await wait;
+    // An item from the last page shows up again after another quote was added.
+    const start = (number - 1) * 48 - (number > 1 ? 1 : 0);
+    const items = Array.from({ length: 48 }, (_, i) => ({
+      id: (start + i).toString(16).padStart(24, '0'), quoteText: 'Long list ' + (start + i),
+      quotedPersons: ['Test person'], group: { label: 'Test person', total: 269 },
+      submitter: 'Historical name', timestamp: '2024-02-01T00:00:00Z',
+    }));
+    await route.fulfill({ json: { items, total: number === 1 ? 269 : null, hasMore: true } });
+  });
+  await page.goto('/quotes?q=Long+list');
+  const cards = page.locator('.quote-grid article');
+  await expect(cards).toHaveCount(48);
+  const more = page.getByRole('button', { name: 'Load more' });
+  for (const expected of [95, 143, 191]) {
+    await more.scrollIntoViewIfNeeded();
+    await expect(cards).toHaveCount(expected);
+  }
+  await expect(page.getByRole('heading', { name: 'Test person' })).toHaveCount(1);
+  await expect(page.getByText('269 Quotes', { exact: true })).toBeVisible();
+  await more.scrollIntoViewIfNeeded();
+  await expect(page.getByText('Loading more quotes…')).toBeVisible();
+  expect(pages).toEqual([1, 2, 3, 4, 5]);
+  await page.getByRole('searchbox').fill('Seed quote 00');
+  await expect(cards).toHaveCount(1);
+  release();
+  await expect(cards.first()).toContainText('Seed quote 00');
+  await expect(more).toHaveCount(0);
+});
+
+test('the quote grid appends to the same person, restores Back and retains Table and Kanban paging', async ({ page }) => {
+  await signIn(page, 'member');
+  await page.goto('/quotes?q=Seed+quote');
+  const cards = page.locator('.quote-grid article');
+  const alice = page.locator('.quote-group').filter({ has: page.getByRole('heading', { name: 'Alice' }) });
+  await expect(cards).toHaveCount(48);
+  await expect(cards.first()).toContainText('Logged By: First fixture player');
+  await expect(alice.locator('article')).toHaveCount(22);
+  await expect(alice.getByText('26 Quotes', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Load more' }).scrollIntoViewIfNeeded();
+  await expect(cards).toHaveCount(52);
+  await expect(alice).toHaveCount(1);
+  await expect(alice.locator('article')).toHaveCount(26);
+  const last = cards.last().getByRole('link', { name: 'Permalink' });
+  await last.scrollIntoViewIfNeeded();
+  const position = await page.evaluate(() => window.scrollY);
+  await last.click();
+  await expect(cards).toHaveCount(1);
+  await page.goBack();
+  await expect(cards).toHaveCount(52);
+  await expect(last).toBeInViewport();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(position, -1);
+  for (const view of ['Table', 'Kanban']) {
+    await page.getByRole('tab', { name: view }).click();
+    await expect(page.getByText('Page 1 of 2')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Load more' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Next' }).click();
+    await expect(page.getByText('Page 2 of 2')).toBeVisible();
+    await page.getByRole('button', { name: 'First Page' }).click();
+  }
+  await expect(page.getByRole('link', { name: 'Archived Quotes' })).toHaveCount(0);
+  await page.goto('/quotes?archived=true');
+  await expect(page.getByRole('heading', { name: 'Administrator Access Required' })).toBeVisible();
+  await expect(cards).toHaveCount(0);
+});
+
+test('admins can merge speakers, select beyond the loaded grid, archive with exceptions, restore and undo', async ({ page }) => {
+  const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+  const route = '/api/Quotes/speakers';
+  const live = await (await page.request.get('/api/Quotes/selection?person=Alice')).json();
+  const other = await (await page.request.get('/api/Quotes/selection?person=Bob')).json();
+  const ids = [...new Set([...live, ...other])];
+  try {
+    const button = name => page.getByRole('button', { name, exact: true });
+    const panel = page.getByRole('tabpanel');
+    const dialog = page.getByRole('dialog');
+    const accept = async name => {
+      page.once('dialog', prompt => prompt.accept());
+      await button(name).click();
+    };
+    await page.goto('/quotes?q=Seed+quote');
+    await button('Edit Quotes').click();
+    await button('Merge speakers').click();
+    await dialog.getByLabel('Alias to merge').selectOption('Bob');
+    await dialog.getByLabel('Name to keep').selectOption('Alice');
+    await accept('Merge names');
+    await expect(dialog.getByText('Merged Bob into Alice.')).toBeVisible();
+    await expect(button('Close')).toBeEnabled();
+    await button('Close').click();
+    await expect(panel.getByText('52 Quotes', { exact: true })).toBeVisible();
+    await expect(panel.getByRole('checkbox')).toHaveCount(48);
+    await button('Select all by Alice').click();
+    await expect(page.getByText(ids.length + ' selected', { exact: true })).toBeVisible();
+    const exception = panel.getByRole('checkbox').first();
+    await expect(exception).toBeChecked();
+    await exception.uncheck();
+    await expect(page.getByText((ids.length - 1) + ' selected', { exact: true })).toBeVisible();
+    await accept('Archive selected');
+    await expect(page.getByText('Archived ' + (ids.length - 1) + ' quotes.')).toBeVisible();
+    await expect(panel.locator('article')).toHaveCount(1);
+    await page.getByRole('link', { name: 'Archived Quotes' }).click();
+    await expect(panel.getByRole('heading', { name: 'Alice' })).toBeVisible();
+    await expect(panel.getByRole('link', { name: 'Permalink' }).first()).toHaveAttribute('href', /archived=true&quote=/);
+    await button('Edit Quotes').click();
+    await page.getByLabel('Select all quotes by person').selectOption('Alice');
+    await expect(page.getByText((ids.length - 1) + ' selected', { exact: true })).toBeVisible();
+    await accept('Restore selected');
+    await expect(page.getByText('Restored ' + (ids.length - 1) + ' quotes.')).toBeVisible();
+    await expect(panel.locator('article')).toHaveCount(0);
+    await button('Merge speakers').click();
+    await accept('Undo merge for Bob');
+    await expect(dialog.getByText('Restored Bob as a separate speaker.')).toBeVisible();
+    await button('Close').click();
+    await page.getByRole('link', { name: 'Active Quotes' }).click();
+    await expect(panel.getByRole('heading', { name: 'Bob' })).toBeVisible();
+  } finally {
+    // Leave the shared disposable fixture ready for later specs even after a failure.
+    await page.request.put('/api/Quotes/archive', { headers, data: { ids, archived: false } });
+    const { revision, rules } = await (await page.request.get(route)).json();
+    if (rules.some(rule => rule.source === 'Bob')) {
+      await page.request.put(route, { headers, data: { source: 'Bob', target: null, revision } });
+    }
+  }
+});

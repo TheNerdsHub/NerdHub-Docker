@@ -336,8 +336,9 @@ test('quote date, person, and channel filters combine with paging and table sort
   await signIn(page, 'member');
   await page.goto('/quotes');
   const initialCount = await page.getByText(/^(\d+)\/\1 Quotes$/).innerText();
+  await page.getByRole('tab', { name: 'Table' }).click();
   await page.getByRole('button', { name: 'Next' }).click();
-  await expect(page).toHaveURL(`${app}/quotes?page=2`);
+  await expect(page).toHaveURL(url => url.searchParams.get('page') === '2' && url.searchParams.get('view') === 'table');
   await expect(page.getByText('Page 2 of 2')).toBeVisible();
   await page.getByRole('button', { name: 'All Quotees' }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Alice' }).click();

@@ -658,6 +658,119 @@ test.describe('Every registered HTTP endpoint', () => {
     expect(await get('admin', '/api/Games/get-all-usernames')).toEqual(mappings);
   });
 
+  test('only admins can archive and restore, and a hidden daily pick is replaced immediately', async () => {
+    const guildId = '200000000000000089';
+    const first = {
+      guildId, messageId: '300000000000000086', quoteText: 'Private text fixture', archived: true,
+      channelName: 'archive-channel', submitter: 'Private fixture', quotedPersons: ['Parker', 'Other speaker'],
+    };
+    const quote = await post('bot', '/api/Quotes', first, 201);
+    const params = { guildId };
+    const selection = { params: { ...params, person: 'paRker' } };
+    const change = async (ids, archived) =>
+      (await call('admin', 'PUT', '/api/Quotes/archive', 200, { body: { ids, archived } })).json();
+    const ids = [quote.id];
+    const body = { ids, archived: true };
+    // A capture cannot set its own archive flag.
+    expect((await get('bot', '/api/Quotes/daily', { params })).id).toBe(quote.id);
+    expect((await get('member', '/api/Quotes/filters')).persons).toContain('Parker');
+    expect((await get('bot', '/api/Quotes/filters', { params })).channels).toContain('archive-channel');
+    expect((await get('admin', '/api/Quotes/archived/filters', { params })).persons).toEqual([]);
+    const second = await post('bot', '/api/Quotes', {
+      guildId, messageId: '300000000000000087', quoteText: 'Available', quotedPersons: ['Parker Junior'],
+    }, 201);
+    try {
+      for (const [role, status] of [['anon', 401], ['member', 403], ['bot', 401]]) {
+        await call(role, 'GET', '/api/Quotes/archived/page', status, { params });
+        await call(role, 'GET', '/api/Quotes/archived/filters', status, { params });
+        await call(role, 'GET', '/api/Quotes/selection', status, selection);
+        await call(role, 'PUT', '/api/Quotes/archive', status, { body });
+      }
+      await call('admin', 'PUT', '/api/Quotes/archive', 400, { body, csrf: false });
+      expect(await get('admin', '/api/Quotes/selection', selection)).toEqual(ids);
+      expect((await get('member', '/api/Quotes/page', { params: { ...params, persons: 'parker' } })).total).toBe(1);
+      expect(await change(ids, true)).toEqual({ changed: 1 });
+      expect(await change(ids, true)).toEqual({ changed: 0 });
+      expect(await get('admin', '/api/Quotes/selection', selection)).toEqual([]);
+      expect(await get('admin', '/api/Quotes/selection', { params: { ...selection.params, archived: true } })).toEqual(ids);
+      for (const role of ['bot', 'member', 'admin']) {
+        expect(await get(role, '/api/Quotes/page', { params: { ...params, quote: quote.id, archived: true } }))
+          .toMatchObject({ total: 0, unfilteredTotal: 1, items: [] });
+        expect((await get(role, '/api/Quotes/daily', { params })).id).toBe(second.id);
+        expect((await get(role, '/api/Quotes/random', { params })).id).toBe(second.id);
+      }
+      expect((await get('bot', '/api/Quotes', { params })).map(q => q.id)).toEqual([second.id]);
+      expect((await get('bot', '/api/Quotes/page', { params: { ...params, search: first.quoteText } })).total).toBe(0);
+      expect((await get('member', '/api/Quotes/filters')).persons).not.toContain('Parker');
+      expect((await get('bot', '/api/Quotes/filters', { params })).channels).not.toContain('archive-channel');
+      expect((await get('admin', '/api/Quotes/archived/filters', { params })).persons).toContain('Parker');
+      const retry = await call('bot', 'POST', '/api/Quotes', 200, { body: first });
+      expect(await retry.text()).toBe('');
+      const archived = await get('admin', '/api/Quotes/archived/page', { params: { ...params, sort: 'quotedPersons' } });
+      expect(archived).toMatchObject({ total: 1, unfilteredTotal: 1, items: [{ id: quote.id, quoteText: first.quoteText }] });
+      expect(await change([second.id], true)).toEqual({ changed: 1 });
+      for (const path of ['daily', 'random']) await call('bot', 'GET', '/api/Quotes/' + path, 404, { params });
+      expect(await change([quote.id, second.id], false)).toEqual({ changed: 2 });
+      expect((await get('admin', '/api/Quotes/archived/page', { params })).total).toBe(0);
+      expect((await get('member', '/api/Quotes/filters')).persons).toContain('Parker');
+      expect((await get('member', '/api/Quotes/page', { params })).total).toBe(2);
+    } finally {
+      for (const id of [quote.id, second.id]) await call('admin', 'DELETE', '/api/Quotes/{id}', 204, { path: { id } });
+    }
+  });
+
+  test('speaker merges cover later captures, remember aliases and can be undone without losing originals', async () => {
+    const route = '/api/Quotes/speakers';
+    const guildId = '200000000000000090';
+    const ids = [];
+    async function capture(quotedPersons) {
+      const row = await post('bot', '/api/Quotes', { guildId, messageId: String(420 + ids.length),
+        quotedPersons, submitter: 'Historical byline', quoteText: 'Original wording' }, 201);
+      ids.push(row.id);
+    }
+    await capture(['Alex']);
+    await capture(['Alexander', 'Alex']);
+    const { revision, speakers } = await get('admin', route);
+    expect(speakers).toContainEqual({ name: 'Alex', count: 2 });
+    const body = { source: 'Alex', target: 'Alexander', revision };
+    const edit = data => call('admin', 'PUT', route, 200, { body: data });
+    try {
+      for (const [role, status] of [['member', 403], ['bot', 401]]) {
+        await call(role, 'GET', route, status);
+        await call(role, 'PUT', route, status, { body });
+      }
+      await call('admin', 'PUT', route, 400, { body, csrf: false });
+      await call('admin', 'PUT', route, 400, { body: { ...body, source: 'Missing' } });
+      await edit(body);
+      await call('admin', 'PUT', route, 409, { body });
+      await capture(['Alex']);
+      const after = await get('admin', route);
+      expect(after.speakers).toContainEqual({ name: 'Alexander', count: 3 });
+      expect(after.speakers.some(entry => entry.name === 'Alex')).toBe(false);
+      const filters = await get('member', '/api/Quotes/filters', { params: { guildId } });
+      expect(filters.persons).toEqual(['Alexander']);
+      expect(filters.submitters).toEqual(['Historical byline']);
+      for (const persons of ['Alex', 'aLeXander']) {
+        const page = await get('member', '/api/Quotes/page', { params: { persons, guildId, groupBy: 'quotedPersons' } });
+        expect(page).toMatchObject({ total: 3, groupedTotal: 3 });
+        for (const item of page.items) expect(item).toMatchObject({
+          quoteText: 'Original wording', quotedPersons: ['Alexander'], group: { label: 'Alexander', total: 3 },
+        });
+        expect((await get('admin', '/api/Quotes/selection', { params: { guildId, person: persons } })).sort()).toEqual([...ids].sort());
+      }
+      expect((await get('bot', '/api/Quotes/page', { params: { guildId, search: 'Alexander' } })).total).toBe(3);
+      for (const path of ['daily', 'random'])
+        expect((await get('bot', '/api/Quotes/' + path, { params: { guildId } })).quotedPersons).toEqual(['Alexander']);
+      await edit({ ...body, target: null, revision: after.revision });
+      const restored = await get('member', '/api/Quotes/page', { params: { guildId, groupBy: 'quotedPersons' } });
+      expect(restored).toMatchObject({ total: 3, groupedTotal: 4 });
+      expect(restored.items.find(q => q.id === ids[1]).quotedPersons).toEqual(['Alexander', 'Alex']);
+      expect(restored.items.filter(q => q.group.label === 'Alex')).toHaveLength(3);
+    } finally {
+      for (const id of ids) await call('admin', 'DELETE', '/api/Quotes/{id}', 204, { path: { id } });
+    }
+  });
+
   test('quote paging, daily selection, capture deduplication, deletion, and channel configuration', async () => {
     expect(await get('admin', '/api/Games/providers')).toEqual({
       igdb: false, steamLibraries: true, itadPrices: false,
@@ -698,8 +811,20 @@ test.describe('Every registered HTTP endpoint', () => {
     expect(timeFiltered).toMatchObject({ total: 1, unfilteredTotal: 53 });
     expect(timeFiltered.items.map(item => item.quoteText)).toEqual(['Seed quote 00']);
     expect(await get('member', '/api/Quotes/filters')).toEqual({
-      persons: ['Alice', 'Bob', 'Legacy'], submitters: ['Fixture submitter', 'Unscoped'], channels: ['general', 'lounge'],
+      persons: ['Alice', 'Bob', 'Legacy'], submitters: ['First fixture player', 'Unscoped'], channels: ['general', 'lounge'],
     });
+    for (const field of ['search', 'submitters']) {
+      const linked = await get('member', '/api/Quotes/page', { params: { [field]: 'First fixture player', groupBy: 'submitter' } });
+      expect(linked.total).toBe(52);
+      expect(linked.items[0]).toMatchObject({ submitter: 'First fixture player', group: { label: 'First fixture player', total: 52 } });
+    }
+    const grouped = await get('member', '/api/Quotes/page', { params: { groupBy: 'quotedPersons', guildId } });
+    expect(grouped).toMatchObject({ groupedTotal: 52, total: 52, hasMore: true });
+    expect(grouped.items.slice(0, 26).every(item => item.group.label === 'Bob' && item.group.total === 26)).toBe(true);
+    expect(grouped.items.slice(26).every(item => item.group.label === 'Alice' && item.group.total === 26)).toBe(true);
+    const rest = await get('member', '/api/Quotes/page', { params: { groupBy: 'quotedPersons', guildId, page: 2 } });
+    expect(rest.items.map(item => item.group.label)).toEqual(Array(4).fill('Alice'));
+    expect(new Set([...grouped.items, ...rest.items].map(item => item.id)).size).toBe(52);
     expect((await get('bot', '/api/Quotes/random', { params: { guildId } })).quoteText).toMatch(/^Seed quote/);
     const daily = await get('bot', '/api/Quotes/daily', { params: { guildId } });
     expect((await get('member', '/api/Quotes/daily', { params: { guildId } })).id).toBe(daily.id);

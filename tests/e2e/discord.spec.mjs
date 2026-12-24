@@ -71,7 +71,7 @@ test('monitoring, quote capture, daily/random quotes, ping, and readiness comman
   const { handleQuoteMessage } = await import('/bot/dist/services/quoteService.js');
   const reactions = [];
   const message = {
-    id: '300000000000000071', content: '"Bot-captured fixture" - Alice', guild, channel, channelId: channel.id,
+    id: '300000000000000071', content: '“Bot-captured fixture” - aLiCe', guild, channel, channelId: channel.id,
     author: { id: firstDiscordId, bot: false, username: 'BotFixtureSubmitter', displayName: 'Bot Fixture Submitter' },
     createdAt: new Date('2024-05-02T12:00:00Z'),
     react: async emoji => { reactions.push(emoji); },
@@ -90,7 +90,9 @@ test('monitoring, quote capture, daily/random quotes, ping, and readiness comman
     await expect(response).toBeOK();
     const result = await response.json();
     expect(result.total).toBe(1);
-    expect(result.items[0]).toMatchObject({ quoteText: 'Bot-captured fixture', messageId: message.id });
+    expect(result.items[0]).toMatchObject({
+      quoteText: 'Bot-captured fixture', messageId: message.id, quotedPersons: ['Alice'], submitter: 'First fixture player',
+    });
   } finally {
     await api.dispose();
   }

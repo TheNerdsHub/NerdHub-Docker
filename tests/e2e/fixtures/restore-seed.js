@@ -16,6 +16,10 @@
   catalog.libraryReviews.insertOne({ _id: 'steam:sample', source: 'Steam', missing: [{ appId: 201 }] });
   catalog.updateJobs.insertOne({ _id: 'completed', phase: 'Completed', attemptId: 'sample' });
   catalog.partySuggestions.insertOne({ _id: 'review', gameId: target, summary: 'Two-player mod' });
+  archive.quotes.updateOne({ quoteText: 'Seed quote 00' }, { $set: { archived: true } });
+  archive.getCollection('speaker-aliases').insertOne({
+    _id: 'speakers', revision: NumberLong('1'), rules: [{ source: 'Ally', target: 'Alice' }],
+  });
   archive.getCollection('quote-categories').insertMany([
     { guildId: '20001', updatedAt: new Date(1000), categoryId: 'older' },
     { guildId: '20001', updatedAt: new Date(2000), categoryId: 'newer' },

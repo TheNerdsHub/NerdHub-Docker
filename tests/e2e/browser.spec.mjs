@@ -3,17 +3,29 @@ import { app, appVersion, firstSteamId, production, restrictNetwork, signIn } fr
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
-test('browse, page, search, and return to the same library results', async ({ page }) => {
+test('browse, scroll, search, and return to the same library results', async ({ page }) => {
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Featured Games' })).toBeVisible();
   await expect(page.locator('main a[href^="/games/"]')).toHaveCount(4);
   await page.getByRole('link', { name: 'Browse Games' }).click();
-  await expect(page.getByRole('button', { name: 'Next' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Next' }).click();
-  await expect(page).toHaveURL(`${app}/games?page=2`);
-  await expect(page.getByText('Page 2 of 2', { exact: true })).toBeVisible();
+  const cards = page.locator('.games-grid .game-card');
+  await expect(cards).toHaveCount(48);
+  const first = await cards.first().innerText();
+  await page.getByRole('button', { name: 'Load more' }).scrollIntoViewIfNeeded();
+  await expect(cards.nth(48)).toBeVisible();
+  expect(await cards.first().innerText()).toEqual(first);
+  await expect(page).toHaveURL(app + '/games');
+  const lastGame = cards.last().getByRole('link');
+  await lastGame.scrollIntoViewIfNeeded();
+  const position = await page.evaluate(() => window.scrollY);
+  await lastGame.click();
+  await expect(page).toHaveURL(/\/games\/[a-f0-9]+$/);
+  await page.goBack();
+  await expect(cards.nth(48)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(position, -1);
+  await expect(lastGame).toBeInViewport();
 
   const search = page.getByPlaceholder('Search Games...').filter({ visible: true });
   await search.fill('Fixture Alpha');
@@ -65,6 +77,8 @@ test('without OIDC the admin console, quote archive and bracket deletion work wi
   await expect(page.getByTitle('Delete Quote').first()).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTitle('Delete Quote')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Archived Quotes' }).click();
+  await expect(page.getByText(/Sign-in is off.*Everyone with access/)).toBeVisible();
   await page.getByRole('button', { name: 'Games Menu' }).click();
   await page.getByRole('link', { name: 'Brackets', exact: true }).click();
   await page.getByRole('button', { name: 'New Template' }).click();

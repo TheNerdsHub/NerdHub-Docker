@@ -13,11 +13,12 @@
       verified.push(table);
     }
   }
-  for (const name of ['games', 'gameMerges', 'quotes', 'brackets', 'bracketPicks', 'scheduledTasks',
+  for (const name of ['games', 'gameMerges', 'quotes', 'speaker-aliases', 'brackets', 'bracketPicks', 'scheduledTasks',
       'memberProfiles', 'priceWatches', 'libraryReviews', 'updateJobs', 'partySuggestions']) {
     assert(verified.includes(name), 'Missing fixture ' + name);
   }
   const games = db.getSiblingDB('NH-Games');
+  assert.deepStrictEqual(db.getSiblingDB('NH-Quotes').quotes.countDocuments({ archived: true }), 1);
   assert(games.games.findOne({ appid: 200 }).manualCover.length() > 32);
   assert(games.games.getIndexes().some(index => index.unique && index.key.appid === 1));
   print('Verified restored documents for ' + verified.join(', '));

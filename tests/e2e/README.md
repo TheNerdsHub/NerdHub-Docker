@@ -33,6 +33,7 @@ To run one group while developing:
 ./tests/e2e/run.sh api.spec.mjs
 ./tests/e2e/run.sh browser.spec.mjs
 ./tests/e2e/run.sh frontend-features.spec.mjs
+./tests/e2e/run.sh quote-library.spec.mjs
 ./tests/e2e/run.sh discord.spec.mjs
 ./tests/e2e/run.sh --grep 'regional|currency|pricing'
 ```
@@ -56,7 +57,7 @@ directory. You can open a trace with Playwright's `show-trace` command.
 
 - Run `./tests/setup.sh` to exercise fresh setup, local builds, release updates, custom overrides, cancellation, redaction and rollback in a temporary directory. It calls Compose config without starting containers.
 - Run `./tests/release.sh` to check the paired release manifest, including rejection of mismatched build versions, project names and local image IDs. This uses a simulated registry and requires Bash and jq.
-- Run `./tests/e2e/run.sh --restore-drill` to seed, dump and restore fixture databases between two temporary MongoDB processes with networking disabled outside the container. The drill compares records and index names, checks the cover and the unique App ID index and runs both dry-run and repeated apply checks for quote configuration cleanup. It never connects to a deployment.
+- Run `./tests/e2e/run.sh --restore-drill` to seed, dump and restore fixture databases between two temporary MongoDB processes with networking disabled outside the container. The drill checks records, archived quote visibility, speaker aliases, indexes and a stored cover. It also exercises the dry run and repeated application of quote configuration cleanup. It never connects to a deployment.
 - Run `./tests/e2e/run.sh --catalog-benchmark` to compare the first catalog page, the same page without a count, and search across 5,057 titles with 0, 1 and 100 merges. The artifacts include timing samples and MongoDB execution plans. This benchmark runs separately from the regular suite.
 - Run `./tests/e2e/run.sh --price-benchmark` to refresh 5,057 fixture records with one worker, simulated Steam and IsThereAnyDeal services, and eight prior offers per generated game. It counts requests, checks write acknowledgements and retries one mismatched currency. Inspect `prices.json` and the before/after memory snapshots. VmHWM is the lifetime peak resident size of the app process in KiB. It includes startup and interactive requests.
 - Run `./tests/e2e/run.sh responsive.spec.mjs` to capture the browser sweep and verify actions, widths, keyboard focus, orientation, and simulated zoom. See `layouts/` in the output. The light-theme zoom case uses the CSS viewport and device pixel ratio corresponding to 200% zoom.

@@ -23,16 +23,34 @@ test('only the bare catalog restores saved preferences and shared searches use U
   await expect(page.locator('main a[href="/games/200"]')).toHaveCount(0);
 });
 
-test('pagination carries effective preferences into the catalog URL', async ({ page }) => {
+test('Load more keeps saved sorting and supports manual recovery after a request fails', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+  });
+  let attempts = 0;
+  await page.route('**/api/catalog?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('page') !== '2') return route.continue();
+    expect(params.get('sort')).toBe('name');
+    expect(params.get('includeTotal')).toBe('false');
+    attempts++;
+    return attempts === 1 ? route.fulfill({ status: 503 }) : route.continue();
+  });
   await page.goto('/');
   await page.evaluate(() => {
     localStorage.setItem('gamesPage_sortBy', JSON.stringify('name'));
   });
   await page.goto('/games');
-  await page.getByRole('button', { name: 'Next' }).click();
-  await expect(page).toHaveURL(`${app}/games?sort=name&page=2`);
-  await page.getByRole('button', { name: 'Previous', exact: true }).click();
-  await expect(page).toHaveURL(`${app}/games?sort=name`);
+  const cards = page.locator('.games-grid .game-card');
+  await expect(cards).toHaveCount(48);
+  await page.getByRole('button', { name: 'Load more' }).click();
+  await expect(page.getByRole('alert')).toContainText('Couldn’t load more games');
+  await expect(cards).toHaveCount(48);
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(cards.nth(48)).toBeVisible();
+  expect(attempts).toBe(2);
+  await expect(page.getByLabel('Sort By')).toHaveValue('name');
+  await expect(page).toHaveURL(app + '/games');
 });
 
 test('quote archive restores stored facets and groups the results', async ({ page }) => {
