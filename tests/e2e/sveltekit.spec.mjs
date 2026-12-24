@@ -23,7 +23,7 @@ test('only the bare catalog restores saved preferences and shared searches use U
   await expect(page.locator('main a[href="/games/200"]')).toHaveCount(0);
 });
 
-test('Load more keeps saved sorting and supports manual recovery after a request fails', async ({ page }) => {
+test('Load More keeps saved sorting and supports manual recovery after a request fails', async ({ page }) => {
   await page.addInitScript(() => {
     window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
   });
@@ -43,7 +43,7 @@ test('Load more keeps saved sorting and supports manual recovery after a request
   await page.goto('/games');
   const cards = page.locator('.games-grid .game-card');
   await expect(cards).toHaveCount(48);
-  await page.getByRole('button', { name: 'Load more' }).click();
+  await page.getByRole('button', { name: 'Load More' }).click();
   await expect(page.getByRole('alert')).toContainText('Couldn’t load more games');
   await expect(cards).toHaveCount(48);
   await page.getByRole('button', { name: 'Retry' }).click();

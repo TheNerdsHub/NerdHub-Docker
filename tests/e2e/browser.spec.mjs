@@ -13,7 +13,7 @@ test('browse, scroll, search, and return to the same library results', async ({ 
   const cards = page.locator('.games-grid .game-card');
   await expect(cards).toHaveCount(48);
   const first = await cards.first().innerText();
-  await page.getByRole('button', { name: 'Load more' }).scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: 'Load More' }).scrollIntoViewIfNeeded();
   await expect(cards.nth(48)).toBeVisible();
   expect(await cards.first().innerText()).toEqual(first);
   await expect(page).toHaveURL(app + '/games');
