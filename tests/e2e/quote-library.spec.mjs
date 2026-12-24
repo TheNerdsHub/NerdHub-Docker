@@ -14,6 +14,7 @@ test('a member can collapse and expand an individual quotee across views', async
   await expect(cards).toHaveCount(0);
   await expect(page.getByText('26 Quotes').first()).toBeVisible();
   await page.getByRole('tab', { name: 'Table' }).click();
+  await expect(page.getByRole('tabpanel', { name: 'Table' })).toBeVisible();
   await expect(alice).toHaveAttribute('aria-expanded', 'false');
   await alice.press('Enter');
   await expect(alice).toHaveAttribute('aria-expanded', 'true');
