@@ -146,6 +146,7 @@ async function oidc(request, response, url) {
       id_token: jwt({
         iss: issuer, aud: clientId, sub: `fixture-${entry.account}`, iat: now, exp: now + 300,
         ...(entry.account === 'member' ? { steam_id: '76561198000000001' } : {}),
+        groups: entry.account === 'admin' ? ['nerdhub-members', 'nerdhub-admins'] : ['nerdhub-members'],
         nonce: entry.query.get('nonce'), preferred_username: `fixture-${entry.account}`,
         given_name: 'Test', family_name: entry.account, email: `${entry.account}@example.test`,
       }),

@@ -45,6 +45,7 @@ Compose with `--env-file`.
 | `IMGPROXY_URL` | Browser image proxy URL. Defaults to the app's built-in `/images` route. Set it to an empty string for direct image URLs. |
 | `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Set all three to enable browser sign-in. Blank enables open access for trusted networks. |
 | `OIDC_ADMIN_SUBJECT` | OIDC subject allowed to administer NerdHub. Optional. |
+| `OIDC_ADMIN_GROUP` | Exact group name allowed to administer NerdHub. For authentik, use `nerdhub-admins` and include the `groups` claim in the ID token. Optional. |
 | `APP_TRUSTED_PROXY` | Address of the reverse proxy whose forwarded headers the app trusts. Optional. |
 | `COMMUNITY_CALENDAR_URL`, `COMMUNITY_FILE_SHARE_URL`, `COMMUNITY_KNOWLEDGE_BASE_URL`, `COMMUNITY_BRACKET_MAKER_URL` | Optional home-page links. |
 
@@ -102,9 +103,9 @@ Steam ID blank. The bot's API token is independent of OIDC.
 
 To require sign-in, set `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET`
 together. A partial configuration stops startup. With OIDC enabled, everyone can
-browse games, signed-in members can read quotes, and only the account matching
-`OIDC_ADMIN_SUBJECT` can administer the app. Leaving that subject blank grants
-no browser account admin access.
+browse games and signed-in members can read quotes. Admin access requires either
+membership in `OIDC_ADMIN_GROUP` or a subject matching `OIDC_ADMIN_SUBJECT`.
+Group membership is captured at sign-in. Group changes take effect for new sessions.
 
 **Upgrading from password-based access** — The previous password and LAN HTTP
 settings are ignored. Remove them from your environment file. Configure OIDC before
