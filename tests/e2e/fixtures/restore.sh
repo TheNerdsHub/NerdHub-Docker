@@ -28,4 +28,21 @@ if [[ -f /maintenance/quote-categories.js ]]; then
         assert.deepStrictEqual(quotes.getCollection("quote-category-archive").countDocuments(), 1);
         assert(settings.getIndexes().some(i => i.unique && i.key.guildId === 1));'
 fi
+mongosh --quiet --port 27118 --file /maintenance/profile-rollback.js
+mongosh --quiet --port 27118 --eval '
+    assert(db.getSiblingDB("NH-Games").memberProfiles.findOne().platforms.steam.shared);'
+for attempt in 1 2; do
+    NERDHUB_PROFILE_ROLLBACK=yes mongosh --quiet --port 27118 --file /maintenance/profile-rollback.js
+done
+mongosh --quiet --port 27118 --eval '
+    const source=new Mongo("127.0.0.1:27117").getDB("NH-Games"), target=db.getSiblingDB("NH-Games");
+    const profile=target.memberProfiles.findOne();
+    assert.deepStrictEqual(profile.revision.toString(), "3");
+    assert.deepStrictEqual(EJSON.stringify(profile.platforms), EJSON.stringify({ steam: { username: "Example" }, discord: { username: "Private" },
+        "legacy-platform": { url: "https://example.test" } }));
+    for (const name of ["memberConnections", "UserMappings"]) {
+        const rows=database=>EJSON.stringify(database.getCollection(name).find({}).sort({ _id: 1 }).toArray(), { relaxed: false });
+        assert.deepStrictEqual(rows(source), rows(target));
+    }
+    assert(target.memberConnections.getIndexes().some(index=>index.unique && index.sparse && index.key.ownershipKeys === 1));'
 echo 'Restore drill passed with two separate databases and verified indexes.'

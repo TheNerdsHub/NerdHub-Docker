@@ -14,7 +14,7 @@
     }
   }
   for (const name of ['games', 'gameMerges', 'quotes', 'dailyRotations', 'speaker-aliases', 'brackets', 'bracketPicks', 'scheduledTasks',
-      'memberProfiles', 'priceWatches', 'libraryReviews', 'updateJobs', 'partySuggestions']) {
+      'memberProfiles', 'memberConnections', 'priceWatches', 'libraryReviews', 'updateJobs', 'partySuggestions']) {
     assert(verified.includes(name), 'Missing fixture ' + name);
   }
   const games = db.getSiblingDB('NH-Games');
