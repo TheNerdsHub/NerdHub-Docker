@@ -1231,6 +1231,111 @@ test.describe('Every registered HTTP endpoint', () => {
     }
   });
 
+  test('selected speaker replacement preserves other speakers, aliases, visibility and unselected quotes', async () => {
+    const path = '/api/Quotes/selection/speakers';
+    const aliasPath = '/api/Quotes/speakers';
+    const guildId = '200000000000000584';
+    const ids = [];
+    const quotes = [];
+    const add = async (quotedPersons, quoteText) => {
+      const payload = {
+        guildId, messageId: '30000000000000059' + ids.length, submitter: 'Me', quotedPersons, quoteText,
+        channelId: '400000000000000584', channelName: 'bulk speaker correction', timestamp: '2024-02-01T00:00:00Z',
+      };
+      const created = await post('bot', '/api/Quotes', payload, 201);
+      ids.push(created.id);
+      quotes.push(payload);
+      return created.id;
+    };
+    const read = id => get('admin', '/api/Quotes/{id}/speakers', { path: { id } });
+    const archive = (id, archived) => call('admin', 'PUT', '/api/Quotes/archive', 200, { body: { ids: [id], archived } });
+    const aliases = () => get('admin', aliasPath);
+    const merge = async target => call('admin', 'PUT', aliasPath, 200, {
+      body: { source: 'Bulk nickname', target, revision: (await aliases()).revision },
+    });
+    const edit = { source: 'Me', target: 'Bailey', updateDialogue: true };
+    const preview = (selection, overrides = {}) => post('admin', path + '/preview', { selection, ...edit, ...overrides });
+    const save = (token, expected) => call('admin', 'PATCH', path, expected, { body: { token, target: 'Ignored' } });
+    let merged = false;
+    try {
+      const shared = await add(['Me', 'Charlie'], 'Me: "Ready, Charlie?"\r\nCharlie: “Yes, Me!”\r\nMe: unquoted');
+      const duplicate = await add(['Me', 'Charlie', 'Bailey'], 'Me: “Again”\nCharlie: "Me!"');
+      const other = await add(['Charlie', 'Bulk nickname'], 'Charlie: “Me”\nMe: “No matching attribution”');
+      const outside = await add(['Me'], 'Me: "Outside the selection"');
+      const hidden = await add(['Me'], 'Me: "Archived"');
+      await archive(hidden, true);
+      const original = await read(shared);
+      const body = { ids: [shared, duplicate, other, shared.toUpperCase()], archived: false };
+      for (const [method, url, data] of [
+        ['POST', path, body], ['POST', path + '/preview', { selection: 'bad', ...edit }],
+        ['POST', path + '/page', { token: 'bad', page: 1 }], ['PATCH', path, { token: 'bad' }],
+      ]) {
+        for (const [actor, status] of [['anon', 401], ['member', 403], ['bot', 401]]) {
+          await call(actor, method, url, status, { body: data });
+        }
+        await call('admin', method, url, 400, { body: data, csrf: false });
+      }
+      await call('admin', 'POST', path, 400, { body: { ...body, ids: ['invalid'] } });
+      await call('admin', 'POST', path, 409, { body: { ...body, ids: [shared, hidden] } });
+      const initial = await post('admin', path, body);
+      const preMerge = await preview(initial.selection);
+      await merge('Me');
+      merged = true;
+      await save(preMerge.token, 409);
+      const selected = await post('admin', path, body);
+      expect(selected.selected).toBe(3);
+      expect(selected.speakers).toEqual(expect.arrayContaining([
+        { name: 'Me', shownAs: 'Me', count: 2 },
+        { name: 'Bulk nickname', shownAs: 'Me', count: 1 },
+      ]));
+      for (const patch of [{ target: 'x\ny' }, { target: 'Me' }, { source: 'me' }]) {
+        await call('admin', 'POST', path + '/preview', 400, { body: { selection: selected.selection, ...edit, ...patch } });
+      }
+      const stale = await preview(selected.selection);
+      await archive(duplicate, true);
+      await save(stale.token, 409);
+      expect(await read(shared)).toMatchObject({ revision: 0, quotedPersons: original.quotedPersons, quoteText: original.quoteText });
+      await archive(duplicate, false);
+      const { selection } = await post('admin', path, body);
+      const plan = await preview(selection);
+      const second = await preview(selection);
+      expect(plan).toMatchObject({ selected: 3, changed: 2, combined: 1, changedLines: 2, reviewLines: 1 });
+      const page = await post('admin', path + '/page', { token: plan.token, page: 1 });
+      expect(page.items).toEqual(plan.items);
+      const corrected = 'Bailey: "Ready, Charlie?"\r\nCharlie: “Yes, Me!”\r\nMe: unquoted';
+      expect(plan.items).toMatchObject([
+        { id: shared, after: { quotedPersons: ['Bailey', 'Charlie'], quoteText: corrected, changedLines: [1], reviewLines: [3] } },
+        { id: duplicate, after: { quotedPersons: ['Charlie', 'Bailey'], quoteText: 'Bailey: “Again”\nCharlie: "Me!"' } },
+      ]);
+      const before = await aliases();
+      expect(await (await save(plan.token, 200)).json()).toEqual({ changed: 2, conflicts: 0 });
+      await save(plan.token, 409);
+      await save(second.token, 409);
+      expect(await aliases()).toMatchObject({ rules: before.rules, revision: before.revision });
+      expect(await read(shared)).toMatchObject({ revision: 1, quotedPersons: ['Bailey', 'Charlie'], quoteText: corrected });
+      expect(await read(duplicate)).toMatchObject({ revision: 1, quotedPersons: ['Charlie', 'Bailey'] });
+      for (const index of [2, 3, 4]) {
+        expect(await read(ids[index])).toMatchObject({
+          revision: 0, quotedPersons: quotes[index].quotedPersons, quoteText: quotes[index].quoteText, archived: index === 4,
+        });
+      }
+      expect(await post('bot', '/api/Quotes', quotes[0])).toMatchObject({
+        id: shared, submitter: 'Me', quotedPersons: ['Bailey', 'Charlie'], quoteText: corrected,
+      });
+      const archived = await post('admin', path, { ids: [hidden], archived: true });
+      const archivePlan = await preview(archived.selection, { updateDialogue: false });
+      expect(await (await save(archivePlan.token, 200)).json()).toEqual({ changed: 1, conflicts: 0 });
+      expect(await read(hidden)).toMatchObject({
+        revision: 1, archived: true, quotedPersons: ['Bailey'], quoteText: quotes[4].quoteText,
+      });
+      expect((await get('member', '/api/Quotes/page', { params: { quote: hidden } })).items).toEqual([]);
+      expect(await read(outside)).toMatchObject({ revision: 0, quotedPersons: ['Me'] });
+    } finally {
+      if (merged) await merge(null);
+      for (const id of ids) await call('admin', 'DELETE', '/api/Quotes/{id}', 204, { path: { id } });
+    }
+  });
+
   test('a confirmed speaker correction affects one quote and survives reimport and alias undo', async () => {
     const guildId = '200000000000000581';
     const original = {
