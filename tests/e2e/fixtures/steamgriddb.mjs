@@ -11,7 +11,7 @@ export function serveSteamGridDB(request, response, url, json, png) {
     if (request.headers.authorization || request.headers.cookie) return json(response, {}, 403);
     const id = Number(url.pathname.match(/^\/grid\/(\d{32})\.png$/)?.[1]);
     if (id === 4) return response.writeHead(302, { Location: image(1).url }).end();
-    const size = ({ 1: [920, 430], 2: [600, 900], 3: [1, 1] })[id];
+    const size = ({ 1: [920, 430], 2: [600, 900], 3: [64, 64] })[id];
     if (!size) return response.writeHead(404).end();
     response.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
     return response.end(png(...size, Buffer.from(id === 1 ? '8647a5' : '1843a2', 'hex')));

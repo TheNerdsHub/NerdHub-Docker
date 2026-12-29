@@ -398,3 +398,98 @@ test('linking Steam metadata to an IGDB edition preserves its original GOG copy 
     expect((await page.request.delete(cleanup, { headers })).status()).toBe(204);
   }
 });
+
+test('SteamGridDB previews require review, reject redirects and bind to this edition and slot', async ({ page }) => {
+  const { call, draft, edit } = await admin(page);
+  const id = editionId(6);
+  const path = item(id) + '/steamgriddb';
+  const original = await draft(id);
+  expect(original.steamGridDbEnabled).toBe(true);
+  await call(path + '?slot=other', 400);
+  await call(path + '?slot=header&matchToken=unknown', 400);
+  const rows = await call(path + '?slot=header');
+  expect(rows.map(row => row.author)).toEqual(['Purple Sun', 'Wrong dimensions', 'Redirect']);
+  expect(JSON.stringify(rows)).not.toMatch(/https:|fixture-grid-key/);
+  const keys = rows.map(row => row.previewToken);
+  const image = { action: 'steamgriddb', imageId: keys[0] };
+  await edit(id, original.edition.editRevision, { header: image }, 400);
+  const preview = key => page.request.get(path + '/preview?key=' + key);
+  expect((await preview(keys[1])).status()).toBe(422);
+  expect((await preview(keys[2])).status()).toBe(502);
+  const response = await preview(keys[0]);
+  expect(response.status()).toBe(200);
+  expect(response.headers()['cache-control']).toContain('no-store');
+  expect(response.headers()['content-type']).toBe('image/webp');
+  await edit(id, original.edition.editRevision, { portrait: image }, 400);
+  await edit(id, original.edition.editRevision + 1, { header: image }, 400);
+  await edit(editionId(17), 0, { header: image }, 400);
+  await call(item(editionId(17)) + '/steamgriddb/preview?key=' + keys[0], 404);
+  expect(await draft(id)).toEqual(original);
+  await edit(id, original.edition.editRevision, { header: image });
+  const saved = await draft(id);
+  expect(saved.headerArt).toMatchObject({ source: 'SteamGridDB', author: 'Purple Sun', width: 920, height: 430 });
+  expect(saved.edition.headerImage).toContain(item(id) + '/cover?');
+  expect(await (await page.request.get(saved.edition.headerImage)).body()).toEqual(await response.body());
+  await edit(id, saved.edition.editRevision, { restoreFields: ['headerImage'] });
+  expect((await draft(id)).edition.headerImage).toBe(original.edition.headerImage);
+  expect((await page.request.get(saved.edition.headerImage)).status()).toBe(404);
+});
+
+test('an admin chooses the matching title and previews credited SteamGridDB art on a phone', async ({ page, browserName }) => {
+  const { draft } = await admin(page);
+  const id = editionId(17);
+  const original = await draft(id);
+  const remote = [];
+  page.on('request', request => {
+    if (new URL(request.url()).hostname.endsWith('steamgriddb.com') || request.url().includes('fixture-grid-key')) {
+      remote.push(request.url());
+    }
+  });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/games/' + id);
+  await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Edit Game Details' });
+  await panel.getByText('Artwork', { exact: true }).click();
+  const summary = panel.getByText('Find Artwork on SteamGridDB', { exact: true });
+  await summary.click();
+  const search = panel.getByRole('searchbox', { name: 'SteamGridDB Title' });
+  for (const [term, message] of [['Offline', 'unavailable'], ['Limit', 'rate limiting']]) {
+    await search.fill(term);
+    await search.press('Enter');
+    await expect(panel.getByRole('alert')).toContainText(message);
+    await expect(panel).not.toContainText('fixture-grid-key');
+    await expect(panel.getByLabel('Upload Header')).toBeEnabled();
+  }
+  await search.fill('Art sample 18');
+  await panel.getByRole('button', { name: 'Search SteamGridDB' }).click();
+  const headers = panel.getByRole('button', { name: 'Find Headers' });
+  await expect(headers).toHaveCount(2);
+  await expect(panel.getByText('Use as Header')).toHaveCount(0);
+  await headers.last().click();
+  await expect(panel).toContainText('No usable artwork');
+  await headers.first().click();
+  await expect(panel.getByText(/Preview unavailable/)).toHaveCount(2);
+  await expect(panel.getByRole('button', { name: 'Use as Header' }).first()).toBeEnabled();
+  await expect(panel.getByRole('button', { name: 'Use as Header' }).last()).toBeDisabled();
+  await panel.getByRole('button', { name: 'Use as Header' }).first().click();
+  await panel.getByRole('button', { name: 'Find Portraits' }).first().click();
+  await expect(panel.getByText(/600 × 900/)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  await summary.evaluate(element => element.scrollIntoView({ block: 'start', behavior: 'instant' }));
+  await page.screenshot({ path: '/artifacts/' + browserName + '-steamgriddb-phone.png', animations: 'disabled' });
+  await panel.getByRole('button', { name: 'Use as Portrait' }).click();
+  expect(await draft(id)).toEqual(original);
+  await panel.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(panel).toBeHidden();
+  const saved = await draft(id);
+  expect(saved.edition.igdbId).toBe(original.edition.igdbId);
+  expect(saved.edition.headerCredit).toMatchObject({ source: 'SteamGridDB', imageId: '1', author: 'Purple Sun' });
+  expect(saved.edition.portraitCredit).toMatchObject({ source: 'SteamGridDB', imageId: '2', author: 'Blue Moon' });
+  await page.context().clearCookies();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Edit Game', exact: true })).toHaveCount(0);
+  await expect(page.getByText(/Header by Purple Sun/)).toBeVisible();
+  await expect(page.getByText(/Portrait by Blue Moon/)).toBeVisible();
+  await expect.poll(() => page.locator('.detail-hero > img').evaluate(element => element.naturalWidth)).toBe(920);
+  expect(remote).toEqual([]);
+});
