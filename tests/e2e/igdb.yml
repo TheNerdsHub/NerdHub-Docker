@@ -1,0 +1,19 @@
+# Opt in with run.sh --igdb. The default suite still exercises a disabled provider.
+services:
+  fixtures:
+    environment:
+      E2E_IGDB: "1"
+    networks:
+      default:
+        aliases:
+          - id.twitch.tv
+          - api.igdb.com
+          - images.igdb.com
+          - shared.fastly.steamstatic.com
+  app:
+    environment:
+      Igdb__ClientId: fixture-igdb-id
+      Igdb__ClientSecret: fixture-igdb-secret
+  tests:
+    environment:
+      E2E_IGDB: "1"

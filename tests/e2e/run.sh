@@ -35,6 +35,9 @@ if [[ "${1:-}" == --price-benchmark ]]; then
   # Only the measured process can claim benchmark jobs.
   services=(app)
   compose+=(-f "$suite_dir/prices.yml")
+elif [[ "${1:-}" == --igdb ]]; then
+  services=(app)
+  compose+=(-f "$suite_dir/igdb.yml")
 fi
 cleanup() {
   local status="$?"
@@ -60,6 +63,12 @@ fi
 "${compose[@]}" build certificates app discord tests
 "${compose[@]}" up -d --no-build --wait --wait-timeout 120 "${services[@]}"
 run_tests=("${compose[@]}" run --rm --no-deps --user "$(id -u):$(id -g)")
+if [[ "${1:-}" == --igdb ]]; then
+  shift
+  "${compose[@]}" exec -T mongo mongosh --quiet --file /dev/stdin < "$suite_dir/fixtures/igdb.js"
+  "${run_tests[@]}" tests npm test -- igdb.spec.mjs "$@"
+  exit 0
+fi
 if [[ "$#" == 1 && "$1" == --price-benchmark ]]; then
   cat "$suite_dir/fixtures/catalog.js" "$suite_dir/fixtures/prices.js" | "${compose[@]}" exec -T mongo mongosh --quiet --file /dev/stdin
   for stage in before after; do

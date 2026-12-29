@@ -35,8 +35,8 @@ export async function waitForApp(url = app) {
   }
 }
 
-export async function restrictNetwork(context) {
-  const origins = new Set([new URL(app).origin, new URL(identity).origin]);
+export async function restrictNetwork(context, extraOrigins = []) {
+  const origins = new Set([new URL(app).origin, new URL(identity).origin, ...extraOrigins]);
   await context.route('**/*', route =>
     origins.has(new URL(route.request().url()).origin) ? route.continue() : route.abort());
 }

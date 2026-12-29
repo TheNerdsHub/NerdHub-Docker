@@ -3,6 +3,7 @@ import { createServer as createImageServer } from 'node:http';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:https';
+import { igdbHosts, serveIgdb } from './igdb.mjs';
 
 const issuer = 'https://fixtures';
 const clientId = 'nerdhub-e2e';
@@ -293,6 +294,9 @@ const server = createServer({
 }, async (request, response) => {
   try {
     const url = new URL(request.url, `https://${request.headers.host}`);
+    if (process.env.E2E_IGDB && igdbHosts.has(url.hostname)) {
+      return await serveIgdb(request, response, url, { json, form, observations, png });
+    }
     if (process.env.E2E_PRICES && url.hostname === 'api.isthereanydeal.com') return await storeDeals(request, response, url);
     if (url.hostname === 'api.steampowered.com') return steamLibrary(response, url);
     if (url.hostname === 'store.steampowered.com') return steamStore(response, url);
@@ -325,10 +329,31 @@ function chunk(type, data) {
   result.writeUInt32BE(crc32(body), 4 + body.length);
   return result;
 }
-const cover = Buffer.concat([
-  Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', Buffer.from('00000040000000400802000000', 'hex')),
-  chunk('IDAT', deflateSync(Buffer.alloc(64 * (1 + 64 * 3)))), chunk('IEND', Buffer.alloc(0)),
-]);
+function png(width, height, color) {
+  const header = Buffer.from('00000000000000000802000000', 'hex');
+  header.writeUInt32BE(width);
+  header.writeUInt32BE(height, 4);
+  const stride = 1 + 3 * width;
+  const pixels = Buffer.alloc(stride * height);
+  for (let row = 0; row < height; row++) pixels.fill(color, row * stride + 1, (row + 1) * stride);
+  if (Buffer.isBuffer(color)) {
+    // Draw a frame 4% in from each edge so a cropped title margin is visible in screenshots.
+    const x = Math.floor(width * .04), y = Math.floor(height * .04);
+    const stroke = Math.max(2, Math.round(height * .012));
+    for (let row = y; row < height - y; row++) {
+      const start = row * stride + 1 + 3 * x;
+      const end = (row + 1) * stride - 3 * x;
+      const horizontal = row < y + stroke || row >= height - y - stroke;
+      pixels.fill(235, start, horizontal ? end : start + 3 * stroke);
+      pixels.fill(235, end - 3 * stroke, end);
+    }
+  }
+  return Buffer.concat([
+    Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header),
+    chunk('IDAT', deflateSync(pixels)), chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+const cover = png(64, 64, 0);
 const tiny = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVQI12N0a9ryn4GBgYGJAQoAJXoCf5fo1zkAAAAASUVORK5CYII=', 'base64');
 createImageServer((request, response) => {
   if (request.url === '/cover.png') {

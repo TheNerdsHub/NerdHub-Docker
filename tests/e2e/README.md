@@ -54,6 +54,18 @@ and tagged images when it exits. It leaves JUnit reports, failure screenshots, a
 Playwright traces under `test-results/<run-id>/`. Set `E2E_ARTIFACTS` to use a different
 directory. You can open a trace with Playwright's `show-trace` command.
 
+## Isolated IGDB artwork and relinking
+
+Run `./tests/e2e/run.sh --igdb` for Chromium or `./tests/e2e/run.sh --igdb --browser webkit` for WebKit.
+This overlay enables the app’s IGDB integration with fixture credentials and local TLS aliases for Twitch,
+IGDB and the image hosts. The standard suite keeps the provider disabled. Both use the internal Compose network.
+
+Twenty synthetic linked titles cover PC and console artwork, screenshots, portrait-only games and missing
+images. A separate title simulates an outage on a single-game lookup. Tests check paging, image dimensions,
+protected uploads and Steam headers, revision-bound previews, relinking and individual restores. The
+`igdb-sample.json` artifact can be opened with the backend checkout’s `docs/artwork-preview.html`.
+The fixture IDs and image paths are synthetic. They cannot measure provider coverage in a real catalog.
+
 ## Recovery, performance and release checks
 
 - Run `./tests/setup.sh` to exercise fresh setup, local builds, release updates, custom overrides, cancellation, redaction and rollback in a temporary directory. It calls Compose config without starting containers.
