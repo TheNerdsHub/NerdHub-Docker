@@ -1,7 +1,78 @@
 import { expect, test } from '@playwright/test';
-import { restrictNetwork, signIn } from './support.mjs';
+import { app, restrictNetwork, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
+
+async function selectPlayers(page) {
+  await page.getByLabel('First fixture player').check();
+  await page.getByLabel('Second fixture player').check();
+}
+
+// Replace the login without sending a focus or storage event to the page.
+// This exercises the Back path even when the session watcher has not run yet.
+async function otherLogin(page) {
+  await signIn(page, 'guest');
+  const cookies = await page.context().cookies(app);
+  await page.context().clearCookies();
+  return cookies;
+}
+
+for (const change of ['sign-out', 'another login', 'an unavailable session check']) {
+  test(`returning to the planner after ${change} never sends the old draft`, async ({ page }) => {
+    const other = change === 'another login' && await otherLogin(page);
+    const token = await signIn(page, 'member');
+    await page.goto('/game-night');
+    await selectPlayers(page);
+    await page.getByRole('button', { name: 'Find Games' }).click();
+    const card = page.getByRole('article').filter({ hasText: 'Fixture Alpha' });
+    await card.getByRole('button', { name: 'Add to Shortlist' }).click();
+    await card.getByRole('link', { name: 'Fixture Alpha' }).click();
+    await expect(page.getByRole('link', { name: 'Back to Game Night' })).toBeVisible();
+
+    const posts = [];
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().includes('/api/party/')) posts.push(request.url());
+    });
+    if (other) await page.context().addCookies(other);
+    else if (change === 'sign-out') {
+      await expect(await page.request.post('/api/session/logout', {
+        headers: { 'X-CSRF-TOKEN': token },
+      })).toBeOK();
+    } else await page.route('**/api/session', route => route.fulfill({ status: 503 }));
+
+    const checked = page.waitForResponse('**/api/session');
+    const reloaded = other && page.waitForEvent('load');
+    await page.goBack();
+    await checked;
+    if (change === 'sign-out') {
+      await expect(page.getByRole('heading', { name: 'Sign In to Continue' })).toBeVisible();
+    } else {
+      if (reloaded) await reloaded;
+      await expect(page.getByLabel('First fixture player')).not.toBeChecked();
+      await expect(page.getByText('Players (0)')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Remove Fixture Alpha' })).toHaveCount(0);
+    }
+    expect(posts).toEqual([]);
+  });
+}
+
+test('returning to Manage Games as a regular member never replays an admin query', async ({ page }) => {
+  const other = await otherLogin(page);
+  await signIn(page, 'admin');
+  await page.goto('/admin?section=games&tool=manage&appid=200');
+  await page.getByRole('link', { name: 'Fixture Alpha' }).click();
+  await expect(page.getByRole('link', { name: 'Back to Manage Games' })).toBeVisible();
+  const searches = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/catalog' && url.searchParams.has('search')) searches.push(url.search);
+  });
+  await page.context().addCookies(other);
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Administrator Access Required' })).toBeVisible();
+  await expect(page.getByLabel('Game Name or App ID')).toHaveCount(0);
+  expect(searches).toEqual([]);
+});
 
 for (const width of [375, 1280]) {
   test(`planner restores a private draft from two game visits at ${width}`, async ({ page }) => {
@@ -12,8 +83,7 @@ for (const width of [375, 1280]) {
       if (req.method() === 'POST' && req.url().includes('/api/party/')) posts.push(req);
     });
     await page.goto('/game-night');
-    await page.getByLabel('First fixture player').check();
-    await page.getByLabel('Second fixture player').check();
+    await selectPlayers(page);
     await page.getByLabel('Party Play Status').selectOption('confirmed');
     await page.getByRole('button', { name: 'Find Games' }).click();
     const card = page.getByRole('article').filter({ hasText: 'Fixture Alpha' });
