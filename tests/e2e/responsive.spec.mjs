@@ -318,7 +318,7 @@ test('achievement list and jump link appear together, independent of deferred pl
   expect(progress).toBe(2);
 });
 
-test('wishlist comparisons and explicit inbox delivery work on a phone', async ({ page }) => {
+test('wishlist comparisons and price alerts work on a phone', async ({ page }) => {
   await signIn(page, 'admin');
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto('/wishlists');
@@ -333,7 +333,8 @@ test('wishlist comparisons and explicit inbox delivery work on a phone', async (
   await expect(page.getByText('Saved. Turn on delivery', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Price Alerts' }).click();
   await expect(page.getByText('No price alerts yet.')).toBeVisible();
-  await page.getByLabel('Send alerts to my NerdHub inbox').check();
+  await page.getByLabel('Enable Price Alerts').check();
+  await expect(page.getByLabel('Send Discord DMs')).not.toBeChecked();
   await page.getByRole('button', { name: 'Save Preferences' }).click();
   await expect(page.getByRole('article')).toContainText('Fixture Alpha');
   await page.getByLabel('Set quiet hours').check();
@@ -625,7 +626,8 @@ test('price alerts stay paused when the store region changes until the member co
   await expect(page.getByRole('button', { name: 'Save Preferences' })).toBeDisabled();
   await page.getByRole('button', { name: 'Use Current Region' }).click();
   await expect(page.getByRole('button', { name: 'Save Preferences' })).toBeEnabled();
-  await expect(page.getByLabel('Send alerts to my NerdHub inbox')).not.toBeChecked();
+  await expect(page.getByLabel('Enable Price Alerts')).not.toBeChecked();
+  await expect(page.getByLabel('Send Discord DMs')).not.toBeChecked();
 });
 
 for (const [width, height] of [[375, 667], [390, 844]]) {

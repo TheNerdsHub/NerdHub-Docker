@@ -859,6 +859,15 @@ test.describe('Every registered HTTP endpoint', () => {
     expect((await get('member', path, { params: { search: 'not yet' } })).items[0]).toMatchObject({ inCatalog: false, offers: [] });
     const initial = await get('member', alerts);
     expect(initial.settings.enabled).toBe(false);
+    expect(initial.settings.discordDm).toBe(false);
+    for (const actor of ['anon', 'member', 'admin', 'production']) {
+      await call(actor, 'POST', alerts + '/discord/claim', 401);
+      await call(actor, 'POST', alerts + '/discord/complete', 401, { body: {} });
+    }
+    await call('bot', 'POST', alerts + '/discord/claim', 204);
+    await call('bot', 'POST', alerts + '/discord/complete', 400, { body: {} });
+    await call('bot', 'POST', alerts + '/discord/complete', 409,
+      { body: { token: '0'.repeat(32), outcome: 'sent' } });
     expect(initial).toMatchObject({ currentCurrency: 'USD', currentCountry: 'us', settings: { country: 'us' } });
     const body = { ...initial.settings, enabled: true, targets: [{ appId: 200, amount: 1999 }, { appId: 201, amount: 1400 }] };
     await call('member', 'PUT', alerts, 400, { body: { ...body, quietFrom: 100 } });
@@ -866,6 +875,7 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('member', 'PUT', alerts, 400, { body: { ...body, country: 'ec' } });
     const saved = await (await call('member', 'PUT', alerts, 200, { body })).json();
     expect(saved.inbox).toHaveLength(1);
+    await call('bot', 'POST', alerts + '/discord/claim', 204);
     expect(saved.inbox[0]).toMatchObject({ appId: 200, amount: 1999, store: 'Steam', country: 'us' });
     await writeFile('/artifacts/wishlist-contracts.json', JSON.stringify({ deals: shared, watch: saved }));
     await call('member', 'PUT', alerts, 409, { body });
