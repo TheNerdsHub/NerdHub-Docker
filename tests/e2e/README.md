@@ -95,6 +95,7 @@ protected uploads and Steam headers, revision-bound previews, relinking and indi
 The overlay mounts the page and its sample read-only, compares the sample to the API response and checks
 the offline download for all seven proposed changes and a single selection. If the fixture intentionally
 changes, review the generated file before updating `docs/igdb-sample.json` in the backend checkout.
+A member submits an IGDB mod, encounters the duplicate warning and triggers an admin suggestion using the parent ID.
 The SteamGridDB cases exercise exact Steam IDs, title selection, filtered pages, missing games,
 rate limits, retry, image validation, save and restore, public credits and the compiled Discord embed.
 The fixture IDs and image paths are synthetic. They cannot measure provider coverage in a real catalog.
