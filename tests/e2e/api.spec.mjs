@@ -1018,6 +1018,93 @@ test.describe('Every registered HTTP endpoint', () => {
     }
   });
 
+  test('a confirmed speaker correction affects one quote and survives reimport and alias undo', async () => {
+    const guildId = '200000000000000581';
+    const original = {
+      guildId, messageId: '300000000000000581', discordUserId: '100000000000000581',
+      channelId: '400000000000000581', channelName: 'reassignment', submitter: 'Original logger',
+      quotedPersons: ['Fixture Alex', 'Jo'], timestamp: '2024-02-01T00:00:00Z',
+      quoteText: 'Fixture Alex: "Ready?"\nJo: "Yes, Fixture Alex!"',
+    };
+    const speakerPath = '/api/Quotes/{id}/speakers';
+    const previewPath = speakerPath + '/preview';
+    const aliasPath = '/api/Quotes/speakers';
+    const params = { guildId };
+    const ids = [];
+    const merge = async target => {
+      const { revision } = await get('admin', aliasPath);
+      await call('admin', 'PUT', aliasPath, 200, { body: { revision, source: 'Fixture Alex', target } });
+    };
+    let merged = false;
+    try {
+      const quote = await post('bot', '/api/Quotes', original, 201);
+      const path = { id: quote.id };
+      ids.push(quote.id);
+      const other = await post('bot', '/api/Quotes', {
+        ...original, messageId: '300000000000000582', quotedPersons: ['Fixture Alex', 'Fixture Alexander'],
+      }, 201);
+      ids.push(other.id);
+      const before = (await get('member', '/api/Quotes/page', { params })).items;
+      await call('admin', 'PUT', '/api/Quotes/archive', 200, { body: { ids: [other.id], archived: true } });
+      await merge('Fixture Alexander');
+      merged = true;
+      const source = await get('admin', speakerPath, { path });
+      expect(source).toMatchObject({
+        quotedPersons: original.quotedPersons, resolvedPersons: ['Fixture Alexander', 'Jo'], revision: 0,
+      });
+      expect((await get('bot', '/api/Quotes/daily', { params })).id).toBe(quote.id);
+      // Warm the header cache before changing a byline in this scope.
+      expect((await get('bot', '/api/Quotes/filters', { params })).persons).toContain('Fixture Alexander');
+      const body = {
+        revision: source.revision, aliasRevision: source.aliasRevision, updateDialogue: true,
+        speakers: [{ sourceIndex: 0, name: ' Sam ' }, { sourceIndex: 1, name: 'Jo' }, { name: 'sam' }],
+      };
+      for (const [actor, status] of [['anon', 401], ['member', 403], ['bot', 401]]) {
+        await call(actor, 'GET', speakerPath, status, { path });
+        await call(actor, 'POST', previewPath, status, { path, body });
+        await call(actor, 'PATCH', speakerPath, status, { path, body: { revision: 0, token: 'none' } });
+      }
+      await call('admin', 'POST', previewPath, 400, { path, body: { ...body, speakers: [{ name: 'a\nb' }] } });
+      const plan = async () => (await call('admin', 'POST', previewPath, 200, { path, body })).json();
+      const first = await plan();
+      const stale = await plan();
+      const quoteText = 'Sam: "Ready?"\nJo: "Yes, Fixture Alex!"';
+      expect(first.after).toMatchObject({ quoteText, quotedPersons: ['Sam', 'Jo'], changedLines: [1], reviewLines: [] });
+      expect(await get('admin', speakerPath, { path })).toEqual(source);
+      const confirm = { path, body: { revision: 0, token: first.token } };
+      await call('admin', 'PATCH', speakerPath, 400, { ...confirm, csrf: false });
+      await call('admin', 'PATCH', speakerPath, 200, confirm);
+      await call('admin', 'PATCH', speakerPath, 409, { path, body: { revision: 0, token: stale.token } });
+      await call('admin', 'POST', previewPath, 409, { path, body });
+      await merge(null);
+      merged = false;
+
+      const expected = { ...before.find(item => item.id === quote.id), quoteText, quotedPersons: ['Sam', 'Jo'] };
+      expect(await post('bot', '/api/Quotes', original)).toEqual(expected);
+      expect(await get('admin', speakerPath, { path })).toMatchObject({
+        revision: 1, quoteText, quotedPersons: ['Sam', 'Jo'], archived: false,
+      });
+      for (const name of ['random', 'daily']) {
+        expect(await get('bot', '/api/Quotes/' + name, { params })).toEqual(expected);
+      }
+      const permalink = await get('member', '/api/Quotes/page', { params: { quote: quote.id } });
+      expect(permalink.items).toEqual([expected]);
+      const grouped = await get('member', '/api/Quotes/page', { params: { ...params, groupBy: 'quotedPersons' } });
+      expect(grouped).toMatchObject({ total: 1, groupedTotal: 2 });
+      expect(grouped.items.map(item => item.group.label)).toEqual(['Sam', 'Jo']);
+      expect((await get('bot', '/api/Quotes/filters', { params })).persons).toEqual(['Jo', 'Sam']);
+      expect((await get('member', '/api/Quotes/page', { params: { ...params, persons: 'Fixture Alex' } })).total).toBe(0);
+      const archived = await get('admin', '/api/Quotes/archived/page', { params });
+      expect(archived.items).toEqual(before.filter(item => item.id === other.id));
+      const later = await post('bot', '/api/Quotes', { ...original, messageId: '300000000000000583' }, 201);
+      ids.push(later.id);
+      expect(later.quotedPersons).toEqual(original.quotedPersons);
+    } finally {
+      if (merged) await merge(null);
+      for (const id of ids) await call('admin', 'DELETE', '/api/Quotes/{id}', 204, { path: { id } });
+    }
+  });
+
   test('speaker merges cover later captures, remember aliases and can be undone without losing originals', async () => {
     const route = '/api/Quotes/speakers';
     const guildId = '200000000000000090';
