@@ -60,6 +60,11 @@ mkdir local
 cp setup.sh runtime.env docker-compose.yml local/
 ( cd local && printf 'n\nplaceholder-token\n\nn\n\n\n\n\n' | ./setup.sh --local ) >>output 2>&1
 grep -Fxq 'APP_IMAGE="nerdhub-app:local"' local/.env
+mkdir oidc
+cp setup.sh docker-compose.yml oidc/
+( cd oidc && printf 'n\nplaceholder-token\n\ny\nhttps://auth.example.org/\napp\nplaceholder-secret\n\nadmins\nhttps://auth.example.org/if/user/#/settings\n\n\n\n\n' | ./setup.sh ) >>output 2>&1
+grep -Fxq 'OIDC_PROFILE_SETTINGS_URL="https://auth.example.org/if/user/#/settings"' oidc/.env
+( cd oidc && docker compose --env-file .env config | grep -Fq 'Auth__ProfileSettingsUrl: https://auth.example.org/if/user/#/settings' )
 test ! -e should-not-exist
 if grep -qE 'placeholder|mongodb://|key#|should-not-exist|calendar.example' output; then
     echo 'Setup printed private configuration.' >&2

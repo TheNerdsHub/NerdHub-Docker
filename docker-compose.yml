@@ -22,6 +22,7 @@ services:
       Auth__ClientSecret: ${OIDC_CLIENT_SECRET:-}
       Auth__AdminSubject: ${OIDC_ADMIN_SUBJECT:-}
       Auth__AdminGroup: ${OIDC_ADMIN_GROUP:-}
+      Auth__ProfileSettingsUrl: ${OIDC_PROFILE_SETTINGS_URL:-}
       Auth__TrustedProxy: ${APP_TRUSTED_PROXY:-}
       Auth__DiscordApiToken: ${NERDHUB_API_TOKEN:?Set a shared app and Discord API token}
       Auth__DataProtectionPath: /app/keys

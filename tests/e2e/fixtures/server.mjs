@@ -97,6 +97,14 @@ async function oidc(request, response, url) {
     pending.set(id, query);
     return html(response, `<main><h1>Fixture sign-in</h1><form method="post" action="/authorize">
       <input type="hidden" name="id" value="${id}">
+      <label>Profile picture<select name="picture">
+        <option value="none">None</option>
+        <option value="first">First</option>
+        <option value="replacement">Replacement</option>
+        <option value="broken">Broken</option>
+        <option value="inline">Inline file</option>
+        <option value="insecure">Insecure URL</option>
+      </select></label>
       <button name="account" value="member">Sign in as member</button>
       <button name="account" value="admin">Sign in as admin</button>
       </form></main>`);
@@ -109,7 +117,7 @@ async function oidc(request, response, url) {
     const account = input.get('account');
     if (!query || !['member', 'admin'].includes(account)) return json(response, { error: 'invalid_request' }, 400);
     const code = randomUUID();
-    codes.set(code, { account, query });
+    codes.set(code, { account, query, picture: input.get('picture') });
     const state = query.get('state');
     if (query.get('response_mode') === 'form_post') {
       return html(response, `<form id="authorization" method="post" action="${callback}">
@@ -138,6 +146,14 @@ async function oidc(request, response, url) {
         input.get('redirect_uri') !== callback || challenge !== entry.query.get('code_challenge')) {
       return json(response, { error: 'invalid_grant' }, 400);
     }
+    const pictures = new Map([
+      ['first', issuer + '/avatar/first.png'],
+      ['replacement', issuer + '/avatar/replacement.png'],
+      ['broken', issuer + '/avatar/broken.png'],
+      ['inline', 'data:image/png;base64,' + 'A'.repeat(12_000)],
+      ['insecure', 'http://fixtures/avatar/first.png'],
+    ]);
+    const picture = entry.query.get('scope')?.split(' ').includes('profile') ? pictures.get(entry.picture) : undefined;
     const now = Math.floor(Date.now() / 1000);
     return json(response, {
       token_type: 'Bearer',
@@ -148,7 +164,7 @@ async function oidc(request, response, url) {
         ...(entry.account === 'member' ? { steam_id: '76561198000000001' } : {}),
         groups: entry.account === 'admin' ? ['nerdhub-members', 'nerdhub-admins'] : ['nerdhub-members'],
         nonce: entry.query.get('nonce'), preferred_username: `fixture-${entry.account}`,
-        given_name: 'Test', family_name: entry.account, email: `${entry.account}@example.test`,
+        picture, given_name: 'Test', family_name: entry.account, email: `${entry.account}@example.test`,
       }),
     });
   }
@@ -278,6 +294,11 @@ const server = createServer({
     if (url.hostname === 'api.steampowered.com') return steamLibrary(response, url);
     if (url.hostname === 'store.steampowered.com') return steamStore(response, url);
     if (url.hostname !== 'fixtures') return json(response, { error: 'unknown_fixture_host' }, 404);
+    if (url.pathname === '/if/user/') return html(response, '<h1>Fixture user settings</h1>');
+    if (url.pathname === '/avatar/first.png' || url.pathname === '/avatar/replacement.png') {
+      response.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+      return response.end(url.pathname === '/avatar/first.png' ? cover : tiny);
+    }
     if (url.pathname === '/health') return json(response, { status: 'ok' });
     if (url.pathname === '/observations') return json(response, observations);
     if (url.pathname === '/discord-version') return json(response, { version: 'v2024.01.01.000000' });
@@ -305,6 +326,7 @@ const cover = Buffer.concat([
   Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', Buffer.from('00000040000000400802000000', 'hex')),
   chunk('IDAT', deflateSync(Buffer.alloc(64 * (1 + 64 * 3)))), chunk('IEND', Buffer.alloc(0)),
 ]);
+const tiny = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVQI12N0a9ryn4GBgYGJAQoAJXoCf5fo1zkAAAAASUVORK5CYII=', 'base64');
 createImageServer((request, response) => {
   if (request.url === '/cover.png') {
     response.writeHead(200, { 'Content-Type': 'image/png' });
@@ -312,5 +334,5 @@ createImageServer((request, response) => {
   }
   if (request.url !== '/tiny.png') return response.writeHead(404).end();
   response.writeHead(200, { 'Content-Type': 'image/png' });
-  response.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVQI12N0a9ryn4GBgYGJAQoAJXoCf5fo1zkAAAAASUVORK5CYII=', 'base64'));
+  response.end(tiny);
 }).listen(8090);

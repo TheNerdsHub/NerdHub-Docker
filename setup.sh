@@ -203,6 +203,7 @@ if confirm 'Configure OIDC sign-in?'; then
     ask oidc_client_secret 'OIDC client secret: ' yes yes
     ask oidc_admin_subject 'OIDC admin subject (optional): '
     ask oidc_admin_group 'OIDC admin group (optional, e.g. nerdhub-admins): '
+    ask oidc_profile_settings 'HTTPS user settings page for Change Picture (optional): '
     ask trusted_proxy 'HTTPS reverse proxy source IP as seen by the app (optional): '
 fi
 
@@ -242,6 +243,7 @@ ask public_url 'NerdHub browser URL for Discord games, brackets and health check
         write_env OIDC_CLIENT_SECRET "$oidc_client_secret"
         write_env OIDC_ADMIN_SUBJECT "$oidc_admin_subject"
         write_env OIDC_ADMIN_GROUP "$oidc_admin_group"
+        write_env OIDC_PROFILE_SETTINGS_URL "$oidc_profile_settings"
         write_env APP_TRUSTED_PROXY "$trusted_proxy"
     fi
 } >"$env_file"

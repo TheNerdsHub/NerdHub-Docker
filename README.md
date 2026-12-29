@@ -46,6 +46,7 @@ Compose with `--env-file`.
 | `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Set all three to enable browser sign-in. Blank enables open access for trusted networks. |
 | `OIDC_ADMIN_SUBJECT` | OIDC subject allowed to administer NerdHub. Optional. |
 | `OIDC_ADMIN_GROUP` | Exact group name allowed to administer NerdHub. For authentik, use `nerdhub-admins` and include the `groups` claim in the ID token. Optional. |
+| `OIDC_PROFILE_SETTINGS_URL` | Optional HTTPS page for **Change Picture** on signed-in profiles. For authentik, use the user settings URL, e.g. `"https://auth.example.org/if/user/#/settings"`. Leave blank to hide the link. |
 | `APP_TRUSTED_PROXY` | Address of the reverse proxy whose forwarded headers the app trusts. Optional. |
 | `COMMUNITY_CALENDAR_URL`, `COMMUNITY_FILE_SHARE_URL`, `COMMUNITY_KNOWLEDGE_BASE_URL`, `COMMUNITY_BRACKET_MAKER_URL` | Optional home-page links. |
 
@@ -100,6 +101,8 @@ the app can read and delete quotes, delete brackets, edit account mappings, and 
 Use **Admin → Accounts** to link Steam and Discord IDs for shared games.
 For members who only log quotes, enter a username and Discord ID and leave
 Steam ID blank. The bot's API token is independent of OIDC.
+
+Profile images come from an HTTPS `picture` URL in the ID token. For [authentik setup and validation](https://github.com/TheNerdsHub/NerdHub-Backend/blob/main/docs/avatars.md), configure that URL separately from the user settings page. Inline file data is not an image URL. Users should sign out of NerdHub and back in after changing an avatar.
 
 To require sign-in, set `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET`
 together. A partial configuration stops startup. With OIDC enabled, everyone can

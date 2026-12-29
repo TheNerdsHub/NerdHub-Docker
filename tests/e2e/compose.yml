@@ -117,6 +117,7 @@ services:
       Auth__ClientId: nerdhub-e2e
       Auth__ClientSecret: fixture-client-secret
       Auth__AdminGroup: nerdhub-admins
+      Auth__ProfileSettingsUrl: "https://fixtures/if/user/#/settings"
       Auth__DiscordApiToken: fixture-bot-token
       Auth__DataProtectionPath: /app/keys
       Community__Calendar: https://fixtures/calendar
