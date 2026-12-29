@@ -300,6 +300,16 @@ test('admins preview one speaker correction, cancel safely and reload after a co
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Chris, Jo' })).toBeVisible();
     expect(await read()).toMatchObject({ revision: 3, archived: true, quoteText: corrected });
+    await button('Edit Quotes').click();
+    await button('Reassign Speakers').click();
+    await button('Remove Speaker 2').click();
+    await button('Remove Speaker 1').click();
+    await expect(dialog.getByText('This quote will appear as Unknown.', { exact: false })).toBeVisible();
+    await button('Preview Changes').click();
+    await expect(dialog.getByText('Shown as Unknown')).toBeVisible();
+    await button('Confirm Reassignment').click();
+    await expect(page.getByRole('heading', { name: 'Unknown', exact: true })).toBeVisible();
+    expect(await read()).toMatchObject({ revision: 4, quotedPersons: [], archived: true, quoteText: corrected });
   } finally {
     await page.request.delete('/api/Quotes/' + id, { headers });
   }
