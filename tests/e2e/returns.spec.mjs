@@ -163,6 +163,33 @@ test('a later planner page flags both an unavailable pick and a changed pick bef
 });
 
 for (const width of [375, 1280]) {
+  test(`renaming a catalog game across batches keeps the edited card visible at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 667 });
+    const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+    const created = await page.request.post('/api/Games/manual', {
+      headers, multipart: { Name: 'Local fixture 51 edited ' + width, Platform: 'Windows' },
+    });
+    await expect(created).toBeOK();
+    const { id } = await created.json();
+    try {
+      await page.goto('/games?q=Local+fixture&sort=name&descending=false&hideNoPrice=false');
+      const card = page.locator('.game-card a[href="/games/' + id + '"]');
+      await page.locator('.load-zone').scrollIntoViewIfNeeded();
+      await card.click();
+      await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
+      const title = 'Local fixture 01 now earlier ' + width;
+      await page.getByLabel('Game Title', { exact: true }).fill(title);
+      await page.getByRole('button', { name: 'Save Changes' }).click();
+      await expect(page.getByRole('heading', { name: title })).toBeVisible();
+      await page.getByRole('link', { name: 'Back to Catalog' }).click();
+      await expect(card).toContainText(title);
+      await expect(card).toBeFocused();
+      await expect(card).toBeInViewport();
+    } finally {
+      await expect(await page.request.delete('/api/Games/by-id/' + id, { headers })).toBeOK();
+    }
+  });
+
   test(`Manage Games restores its scroll panel, moved titles and later pages at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 667 });
     const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
