@@ -41,6 +41,14 @@ test('system theme changes stop after an explicit choice', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.reload();
   await expect(page.locator('html')).not.toHaveClass(/light/);
+  await page.getByRole('button', { name: 'Use System' }).press('Enter');
+  await expect(page.getByRole('button', { name: 'Use Dark Theme' })).toBeFocused();
+  await expect(page.locator('html')).toHaveClass(/light/);
+  expect(await page.evaluate(() => localStorage.getItem('nerdhub-light'))).toBeNull();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).not.toHaveClass(/light/);
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0c1120');
+  await expect(page.getByRole('button', { name: 'Use System' })).toHaveCount(0);
 });
 
 for (const path of ['/game-night', '/admin?section=games', '/brackets', '/games?q=Alpha#results', '/quotes?q=Seed+quote']) {
