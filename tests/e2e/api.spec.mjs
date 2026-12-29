@@ -143,6 +143,67 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('member', 'POST', '/api/session/logout', 400, { csrf: false });
   });
 
+  test('member submissions create new games without editing a match or choosing another owner', async () => {
+    const submit = '/api/Games/submissions';
+    const suggestions = submit + '/suggestions';
+    const search = submit + '/search';
+    const detail = '/api/Games/by-id/{id}';
+    const multipart = { Name: 'Member Arcade Submission', Platform: 'Arcade' };
+    for (const role of ['anon', 'bot']) {
+      for (const endpoint of [submit, suggestions, search]) await call(role, 'GET', endpoint, 401);
+      await call(role, 'POST', submit, 401, { multipart });
+    }
+    expect(await get('production', submit)).toMatchObject({ owner: null, linked: false });
+    await call('production', 'POST', submit, 400, { multipart: { ...multipart, AddMe: 'true' } });
+    await call('member', 'POST', submit, 400, { multipart, csrf: false });
+    // The member's steam_id claim is only a suggestion until separately verified.
+    expect(await get('member', submit)).toMatchObject({ owner: 'fixture-member', linked: false });
+    expect(await get('member', search, { params: { provider: 'steam', title: 'Member Race' } }))
+      .toEqual([{ id: 780106, name: 'Member Racer' }]);
+    await call('member', 'GET', search, 503, { params: { provider: 'igdb', title: 'Member Race' } });
+    const existing = await get('member', '/api/Games/{appid}', { path: { appid: 200 } });
+    for (const field of ['ExistingGameId', 'LibrarySource', 'LibraryGameId', 'Owners[0].SteamId',
+      'Owners[9].Name', 'OwnerLinks[0].Platform', 'SearchAliases']) {
+      await call('member', 'POST', submit, 400, { multipart: { ...multipart, [field]: existing.id } });
+    }
+    await call('member', 'POST', submit, 409, { multipart: { AppId: '200' } });
+    await call('member', 'POST', submit, 400, { multipart: { AppId: '200', Name: 'Replacement' } });
+    expect(await get('member', '/api/Games/{appid}', { path: { appid: 200 } })).toEqual(existing);
+    const matched = await get('member', suggestions, { params: { appId: 200 } });
+    expect(matched).toMatchObject([{ id: existing.id, duplicate: true, reason: 'Same Steam App ID' }]);
+    expect(JSON.stringify(matched)).not.toMatch(/76561198|ownedBy|manualOwner|playtimeByUser|ownerPlatforms/i);
+
+    const saves = await Promise.all([1, 2].map(() => call('member', 'POST', submit, [201, 409], { multipart })));
+    expect(saves.map(response => response.status()).sort()).toEqual([201, 409]);
+    const saved = await saves.find(response => response.status() === 201).json();
+    const path = { id: saved.id };
+    try {
+      expect(await get('member', detail, { path })).toMatchObject({
+        ownerCount: 1, manualOwners: [{ name: 'fixture-member' }],
+      });
+      const publicGame = await get('anon', detail, { path });
+      expect(publicGame.ownerCount).toBe(1);
+      expect(JSON.stringify(publicGame)).not.toMatch(/fixture-member|manualOwners|76561198/);
+      await call('member', 'POST', submit, 409, {
+        multipart: { Name: 'Member-Arcade Submission', Platform: 'arcade', AddMe: 'false' },
+      });
+      await call('member', 'DELETE', detail, 403, { path });
+      const body = { expectedRevision: 0, searchAliases: ['Fast Driver'] };
+      await call('member', 'POST', detail + '/details', 403, { path, body });
+      await call('admin', 'POST', detail + '/details', 204, { path, body });
+      expect(await get('member', suggestions, { params: { title: 'fast driver' } }))
+        .toMatchObject([{ id: saved.id, reason: 'Matching alias', duplicate: false }]);
+    } finally { await call('admin', 'DELETE', detail, 204, { path }); }
+
+    const provider = { AppId: '780106', AddMe: 'false' };
+    const imported = await (await call('member', 'POST', submit, 201, { multipart: provider })).json();
+    try {
+      expect(imported).toMatchObject({ name: 'Member Racer', appid: 780106 });
+      await call('member', 'POST', submit, 409, { multipart: { ...provider, AddMe: 'true' } });
+      expect(await get('member', detail, { path: { id: imported.id } })).toMatchObject({ ownerCount: 0 });
+    } finally { await call('admin', 'DELETE', '/api/Games/{appid}', 204, { path: { appid: 780106 } }); }
+  });
+
   test('manual games appear with the default price filter and use ObjectId for details and covers', async () => {
     const route = '/api/Games/manual';
     const detail = '/api/Games/by-id/{id}';
@@ -1012,6 +1073,17 @@ test.describe('Every registered HTTP endpoint', () => {
         steamId: firstSteamId, discordId: null,
         steamAccounts: [{ steamId: firstSteamId }, { steamId: alternate }],
       });
+      // A verified alternate adds the primary exactly once, without claiming any other account.
+      expect((await get(owner, '/api/Games/submissions')).linked).toBe(true);
+      expect((await get(other, '/api/Games/submissions')).linked).toBe(false);
+      const submitted = await (await call(owner, 'POST', '/api/Games/submissions', 201, {
+        multipart: { Name: 'Verified Player Submission', Platform: 'Arcade', AddMe: 'true' },
+      })).json();
+      try {
+        expect(await get(owner, '/api/Games/by-id/{id}', { path: { id: submitted.id } })).toMatchObject({
+          ownerCount: 1, ownedBy: { steamId: [firstSteamId] },
+        });
+      } finally { await call('admin', 'DELETE', '/api/Games/by-id/{id}', 204, { path: { id: submitted.id } }); }
       expect((await row(other)).links[0].blocked).toContain('Another member');
       expect((await profile(other)).accounts).toBeUndefined();
       await change(other, 'disconnect', 'steam', alternate, 409, { confirmed: true });
@@ -1021,6 +1093,7 @@ test.describe('Every registered HTTP endpoint', () => {
       await decide(approvals[won], 409);
       await decide(await decision(owner, 'steam', 'revoke'));
       expect((await profile(owner)).accounts).toBeUndefined();
+      expect((await get(owner, '/api/Games/submissions')).linked).toBe(false);
       expect((await row(owner)).history[0]).toMatchObject({ action: 'revoke', actorLogin: 'fixture-admin' });
       await decide(await decision(other, 'steam'));
       await change(other, 'request', 'discord', firstDiscordId);
