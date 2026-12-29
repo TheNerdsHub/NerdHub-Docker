@@ -54,6 +54,27 @@ and tagged images when it exits. It leaves JUnit reports, failure screenshots, a
 Playwright traces under `test-results/<run-id>/`. Set `E2E_ARTIFACTS` to use a different
 directory. You can open a trace with Playwright's `show-trace` command.
 
+## Platform registry upgrades
+
+Run `./tests/e2e/run.sh --platform-upgrade` as a separate check. It builds the
+app and uses the pinned MongoDB image with a project-specific volume and an
+internal network. To reuse an image from a previous CI stage, set
+`E2E_PLATFORM_APP_IMAGE` to the tested app image tag. Optionally set
+`E2E_PLATFORM_PREVIOUS_IMAGE` to an older release that predates the registry.
+The runner starts that release on the seeded data before replacing it.
+
+The fixture starts with 5,000 legacy imports and a profile with all six original
+handles. It verifies a single projected startup scan, removes the EGS alias
+through the admin API, recreates MongoDB and the app, and rescans a CSV with
+duplicate rows. It also tests recovery of a saved revision missing its collection
+marker. The checks compare game and profile collection hashes throughout.
+A second fresh database tests saving an empty list, replacing both containers
+and scanning without bringing back the starter entries.
+
+`platform-upgrade.log` records startup scan counts, stored observations, time
+to container readiness, process memory at readiness and admin request duration.
+Only correctness checks affect the exit status. Timings depend on the host.
+
 ## Isolated IGDB artwork and relinking
 
 Run `./tests/e2e/run.sh --igdb` for Chromium or `./tests/e2e/run.sh --igdb --browser webkit` for WebKit.

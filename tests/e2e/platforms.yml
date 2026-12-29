@@ -1,0 +1,37 @@
+# Dedicated upgrade test. This project owns its volume and removes it on exit.
+services:
+  mongo:
+    image: ${MONGO_IMAGE:?Missing test database image}
+    command: ["mongod", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    environment:
+      PLATFORM_FIXTURE: ${E2E_RUN_ID:?Missing isolated test ID}
+    volumes:
+      - registry-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand('ping').ok === 1 ? 0 : 1)"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+  app:
+    image: ${E2E_PLATFORM_APP_IMAGE:?Missing test application image}
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+      BACKEND_MONGO_URI: mongodb://mongo:27017/?serverSelectionTimeoutMS=3000
+      Auth__Authority: ""
+      Auth__ClientId: ""
+      Auth__ClientSecret: ""
+      Auth__DataProtectionPath: /app/keys
+    healthcheck:
+      test: ["CMD", "dotnet", "NerdHub-Backend.dll", "--readiness-probe"]
+      interval: 1s
+      timeout: 6s
+      retries: 60
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  registry-data:

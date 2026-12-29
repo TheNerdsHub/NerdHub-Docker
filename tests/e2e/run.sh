@@ -31,6 +31,7 @@ export E2E_ARTIFACTS="$(cd -- "${E2E_ARTIFACTS:-$project_dir/test-results/$E2E_R
 # Use a dedicated project and no env file from a local or deployed stack.
 compose=(docker compose --project-name "$E2E_RUN_ID" --env-file /dev/null -f "$suite_dir/compose.yml")
 services=(app production imgproxy)
+log_services=(app production imgproxy fixtures mongo)
 if [[ "${1:-}" == --price-benchmark ]]; then
   # Only the measured process can claim benchmark jobs.
   services=(app)
@@ -43,7 +44,7 @@ cleanup() {
   local status="$?"
   trap - EXIT
   if (( status != 0 )); then
-    "${compose[@]}" logs --no-color --tail=40 app production imgproxy fixtures mongo >&2 || true
+    "${compose[@]}" logs --no-color --tail=40 "${log_services[@]}" >&2 || true
   fi
   "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
   docker image rm "$E2E_RUN_ID-tests" "$E2E_RUN_ID-discord" "$E2E_RUN_ID-app" "$E2E_RUN_ID-fixtures" >/dev/null 2>&1 || true
@@ -57,6 +58,46 @@ trap 'exit 143' TERM
 
 if [[ "${1:-}" == --restore-drill ]]; then
   "${compose[@]}" run --rm --no-deps restore
+  exit 0
+fi
+if [[ "$#" == 1 && "$1" == --platform-upgrade ]]; then
+  if [[ -z "${E2E_PLATFORM_APP_IMAGE:-}" ]]; then
+    "${compose[@]}" build app
+    export E2E_PLATFORM_APP_IMAGE="$E2E_RUN_ID-app"
+  fi
+  compose=(docker compose --project-name "$E2E_RUN_ID" --env-file /dev/null -f "$suite_dir/platforms.yml")
+  log_services=(app mongo)
+  registry_check() {
+    "${compose[@]}" exec -T -e PLATFORM_STAGE="$1" mongo mongosh --quiet --file /dev/stdin \
+      < "$suite_dir/fixtures/platform-upgrade.js"
+  }
+  registry_boot() {
+    local started=$SECONDS
+    "${compose[@]}" up -d --no-deps --force-recreate --wait --wait-timeout 90 app
+    printf '%s ready in %ss\n' "$1" "$((SECONDS - started))"
+    "${compose[@]}" exec -T app cat /proc/1/status | grep -E '^(VmHWM|VmRSS):'
+    registry_check "$1"
+    "${compose[@]}" stop app
+  }
+  {
+    "${compose[@]}" up -d --wait --wait-timeout 60 mongo
+    registry_check seed
+    if [[ -n "${E2E_PLATFORM_PREVIOUS_IMAGE:-}" ]]; then
+      E2E_PLATFORM_APP_IMAGE="$E2E_PLATFORM_PREVIOUS_IMAGE" registry_boot previous
+    fi
+    registry_boot migrate
+    "${compose[@]}" up -d --force-recreate --wait --wait-timeout 60 mongo
+    registry_check resume
+    registry_boot restart
+    registry_check mark-upgrade
+    registry_boot upgrade
+    # A clean, unreferenced registry can be cleared through the regular HTTP API.
+    "${compose[@]}" down --volumes
+    "${compose[@]}" up -d --wait --wait-timeout 60 mongo
+    registry_boot clear
+    "${compose[@]}" up -d --force-recreate --wait --wait-timeout 60 mongo
+    registry_boot empty
+  } | tee "$E2E_ARTIFACTS/platform-upgrade.log"
   exit 0
 fi
 "${compose[@]}" pull mongo imgproxy
