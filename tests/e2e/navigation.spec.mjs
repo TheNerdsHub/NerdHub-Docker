@@ -121,3 +121,43 @@ test('Back and Cancel restore the bracket creation trigger on mobile', async ({ 
     await expect(trigger).toBeFocused();
   }
 });
+
+test('View Library underlines on hover and keyboard focus in either theme without shifting', async ({ page }) => {
+  await signIn(page, 'admin');
+  const link = page.getByRole('link', { name: 'View Library →' });
+  const underline = () => link.evaluate(el => {
+    const style = getComputedStyle(el, '::after');
+    return { scale: new DOMMatrix(style.transform).a, duration: style.transitionDuration };
+  });
+  for (const [index, section] of ['games', 'accounts', 'imports', 'platforms', 'maintenance', 'schedules', 'about'].entries()) {
+    const reduced = index >= 2;
+    await page.emulateMedia({ colorScheme: index % 2 ? 'light' : 'dark', reducedMotion: reduced ? 'reduce' : 'no-preference' });
+    await page.mouse.move(0, 0);
+    await page.goto('/admin?section=' + section);
+    await expect(link).toHaveAttribute('href', '/games');
+    await expect.poll(underline).toEqual({ scale: 0, duration: reduced ? '0s' : '0.3s' });
+    const original = await link.boundingBox();
+    await link.hover();
+    await expect.poll(underline).toMatchObject({ scale: 1 });
+    expect(await link.boundingBox()).toEqual(original);
+    await page.mouse.move(0, 0);
+    await expect.poll(underline).toMatchObject({ scale: 0 });
+    const firstSection = page.getByRole('navigation', { name: 'Admin Sections' }).getByRole('link').first();
+    await firstSection.press('Shift+Tab');
+    await expect(link).toBeFocused();
+    await expect.poll(underline).toMatchObject({ scale: 1 });
+    expect(await link.boundingBox()).toEqual(original);
+  }
+});
+
+test('View Library works on the first tap on a phone', async ({ browser }) => {
+  const page = await browser.newPage({ baseURL: app, viewport: { width: 375, height: 667 }, hasTouch: true, ignoreHTTPSErrors: true });
+  try {
+    await restrictNetwork(page.context());
+    await signIn(page, 'admin');
+    await page.goto(app + '/admin?section=about');
+    await page.getByRole('link', { name: 'View Library →' }).tap();
+    await expect(page).toHaveURL(app + '/games');
+    await expect(page.getByRole('heading', { name: 'Game Library' })).toBeVisible();
+  } finally { await page.close(); }
+});
