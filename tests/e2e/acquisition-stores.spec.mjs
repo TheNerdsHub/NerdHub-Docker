@@ -66,6 +66,9 @@ test('a PC edition retains explicit console and PC links through edits, historic
     const saved = await read();
     expect(saved.edition.storefronts.map(row => row.name)).toEqual(names);
     expect(saved.defaults.storefronts.map(row => row.productId)).toContain('console');
+    const lookup = await page.request.get('/api/game-lookup?name=Local%20fixture%2050');
+    await expect(lookup).toBeOK();
+    expect((await lookup.json()).game.listings.map(row => row.store.url)).toEqual(links.map(row => row.url));
   } finally {
     await edit({ restoreFields: ['platformName', 'storefronts'] });
   }
