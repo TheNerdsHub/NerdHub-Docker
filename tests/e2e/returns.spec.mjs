@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { app, restrictNetwork, signIn } from './support.mjs';
+import { app, firstSteamId, restrictNetwork, secondSteamId, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
@@ -150,6 +150,98 @@ test('a later planner page flags both an unavailable pick and a changed pick bef
 });
 
 for (const width of [375, 1280]) {
+  test(`Party Play status, Windows-only matches and mod restrictions survive Back at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 667 });
+    const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+    const name = 'Shared Windows game ' + width;
+    const created = await page.request.post('/api/Games/manual', { headers, multipart: {
+      Name: name, Platform: 'Windows', 'Owners[0].SteamId': firstSteamId, 'Owners[1].SteamId': secondSteamId,
+    } });
+    await expect(created).toBeOK();
+    const { id, editRevision } = await created.json();
+    try {
+      await page.goto('/game-night');
+      await selectPlayers(page);
+      const status = page.getByLabel('Party Play Status');
+      const mods = page.getByRole('combobox', { name: 'Mods', exact: true });
+      const search = async (expected, restriction = 'include') => {
+        const pending = page.waitForResponse('**/api/party/plan?*');
+        await page.getByRole('button', { name: 'Find Games' }).click();
+        const response = await pending;
+        const request = response.request().postDataJSON();
+        expect(request).toMatchObject({ status: expected, mods: restriction, allowUnknown: false });
+        expect(request).not.toHaveProperty('systems');
+        const { total, items } = await response.json();
+        await expect(page.locator('.results > h2')).toHaveText(`${total} ${total === 1 ? 'Match' : 'Matches'} for 2 Players`);
+        await expect(page.getByRole('article')).toHaveCount(items.length);
+        return items;
+      };
+
+      await expect(status).toHaveValue('both');
+      await expect(page.getByText('Required Systems')).toHaveCount(0);
+      await expect(page.getByLabel('Store or Platform')).toHaveAttribute('placeholder', 'Any');
+      const mixed = await search('both');
+      expect(mixed.find(item => item.id === id)?.mode.unverified).toBe(true);
+      expect(mixed[0].mode.unverified).toBe(false);
+      const firstUnverified = mixed.findIndex(item => item.mode.unverified);
+      expect(mixed.slice(firstUnverified).every(item => item.mode.unverified)).toBe(true);
+      const cards = page.getByRole('article');
+      const names = await cards.getByRole('link').allTextContents();
+      expect(names.indexOf('Fixture Alpha')).toBeGreaterThanOrEqual(0);
+      expect(names.indexOf(name)).toBeGreaterThan(names.indexOf('Fixture Alpha'));
+
+      // Existing API clients may still request native systems or submit a
+      // stale unverified status with a mod restriction. Validate off-page
+      // checks against those requirements, not just the visible cards.
+      const plan = { players: [firstSteamId, secondSteamId], size: 2, status: 'unverified' };
+      const checked = async overrides => {
+        const response = await page.request.post('/api/party/plan', {
+          headers, data: { ...plan, ...overrides, checkPicks: [id] },
+        });
+        await expect(response).toBeOK();
+        return (await response.json()).checkedPicks.map(item => item.id);
+      };
+      expect(await checked({ systems: ['Windows'] })).toEqual([id]);
+      expect(await checked({ systems: ['Linux'] })).toEqual([]);
+      expect(await checked({ mods: 'off' })).toEqual([]);
+      const rejected = await page.request.post('/api/party/shortlists', {
+        headers, data: { plan: { ...plan, status: 'confirmed' }, games: [id] },
+      });
+      expect(rejected.status()).toBe(409);
+      await status.selectOption('unverified');
+      expect((await search('unverified')).every(item => item.mode.unverified)).toBe(true);
+      await expect(cards.filter({ hasText: name })).toBeVisible();
+
+      for (const restriction of ['only', 'off']) {
+        await mods.selectOption(restriction);
+        await expect(status).toBeDisabled();
+        await expect(status).toHaveValue('confirmed');
+        await expect(page.getByText('Only confirmed games have information about mods.')).toBeVisible();
+        const matches = await search('confirmed', restriction);
+        expect(matches.every(item => !item.mode.unverified && !!item.mode.mod === (restriction === 'only'))).toBe(true);
+        if (!matches.length) await expect(page.getByText(/No confirmed modes match/)).toBeVisible();
+      }
+      const link = cards.getByRole('link', { name: 'Fixture Alpha' });
+      await link.click();
+      await page.getByRole('link', { name: 'Back to Game Night' }).click();
+      await expect(link).toBeFocused();
+      await expect(mods).toHaveValue('off');
+      await expect(status).toBeDisabled();
+      await expect(status).toHaveValue('confirmed');
+      await mods.selectOption('include');
+      await expect(status).toBeEnabled();
+      await expect(status).toHaveValue('unverified');
+      await expect(await page.request.post(`/api/Games/by-id/${id}/party-play`, {
+        headers, data: { expectedRevision: editRevision, partyPlay: { solo: true, singleCopy: false } },
+      })).toBeOK();
+      expect((await search('unverified')).some(item => item.id === id)).toBe(false);
+      await status.selectOption('confirmed');
+      expect((await search('confirmed')).every(item => !item.mode.unverified)).toBe(true);
+    } finally {
+      await expect(await page.request.delete('/api/Games/by-id/' + id, { headers })).toBeOK();
+    }
+  });
+
   test(`planner restores the exact link when a match is also on a late group shortlist at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 667 });
     await signIn(page, 'member');
