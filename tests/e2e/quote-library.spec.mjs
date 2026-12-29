@@ -3,6 +3,19 @@ import { restrictNetwork, secondDiscordId, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
+test('the daily quote keeps the dialogue and logger when its last attribution is removed', async ({ page }) => {
+  const quoteText = 'Alex: "Did we save?"\nJo: "We did."';
+  await page.route('**/api/Quotes/daily', route => route.fulfill({ json: {
+    id: '000000000000000000000014', quoteText, quotedPersons: [],
+    submitter: 'Fixture logger', timestamp: '2024-02-01T00:00:00Z',
+  } }));
+  await signIn(page, 'member');
+  const daily = page.locator('.daily');
+  await expect(daily.locator('blockquote')).toHaveText(quoteText);
+  await expect(daily.getByText('— Unknown', { exact: true })).toBeVisible();
+  await expect(daily.getByText('Logged By: Fixture logger', { exact: true })).toBeVisible();
+});
+
 test('a member can collapse and expand an individual quotee across views', async ({ page }) => {
   await signIn(page, 'member');
   await page.goto('/quotes?q=Seed+quote');
