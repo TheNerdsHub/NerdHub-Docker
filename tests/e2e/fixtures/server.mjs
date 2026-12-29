@@ -109,6 +109,7 @@ async function oidc(request, response, url) {
       <button name="account" value="member">Sign in as member</button>
       <button name="account" value="guest">Sign in as guest</button>
       <button name="account" value="admin">Sign in as admin</button>
+      <button name="account" value="cancel">Cancel Sign-in</button>
       </form></main>`);
   }
 
@@ -117,19 +118,21 @@ async function oidc(request, response, url) {
     const query = pending.get(input.get('id'));
     pending.delete(input.get('id'));
     const account = input.get('account');
-    if (!query || !['member', 'admin', 'guest'].includes(account)) return json(response, { error: 'invalid_request' }, 400);
-    const code = randomUUID();
-    codes.set(code, { account, query, picture: input.get('picture') });
+    if (!query || !['member', 'admin', 'guest', 'cancel'].includes(account)) return json(response, { error: 'invalid_request' }, 400);
+    const code = account === 'cancel' ? null : randomUUID();
+    if (code) codes.set(code, { account, query, picture: input.get('picture') });
+    const result = code ? 'code' : 'error';
+    const value = code ?? 'access_denied';
     const state = query.get('state');
     if (query.get('response_mode') === 'form_post') {
       return html(response, `<form id="authorization" method="post" action="${callback}">
-        <input type="hidden" name="code" value="${code}">
+        <input type="hidden" name="${result}" value="${value}">
         <input type="hidden" name="state" value="${attribute(state)}">
         <button type="submit">Return to NerdHub</button>
         </form><script>document.getElementById('authorization').submit()</script>`);
     }
     const destination = new URL(callback);
-    destination.searchParams.set('code', code);
+    destination.searchParams.set(result, value);
     destination.searchParams.set('state', state);
     response.writeHead(302, { Location: destination.toString() });
     return response.end();

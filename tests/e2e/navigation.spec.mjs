@@ -55,6 +55,30 @@ for (const path of ['/game-night', '/admin?section=games', '/brackets', '/games?
   });
 }
 
+test('canceling sign-in keeps the shared quote and retry opens only that quote', async ({ page, browser }) => {
+  await signIn(page, 'member');
+  await page.goto('/quotes?q=Seed+quote');
+  const link = await page.getByRole('link', { name: 'Permalink' }).first().getAttribute('href');
+  const path = link + '#content';
+  const visitor = await browser.newPage({ ignoreHTTPSErrors: true });
+  try {
+    await restrictNetwork(visitor.context());
+    await visitor.goto(app + path);
+    const signInPrompt = visitor.locator('main').getByRole('button', { name: 'Sign In', exact: true });
+    await signInPrompt.click();
+    await visitor.getByRole('button', { name: 'Cancel Sign-in' }).click();
+    await expect(visitor).toHaveURL(app + path);
+    await expect(signInPrompt).toBeVisible();
+    await expect(visitor.getByText(/Seed quote/)).toHaveCount(0);
+    await signInPrompt.click();
+    await visitor.getByRole('button', { name: 'Sign in as member' }).click();
+    await expect(visitor).toHaveURL(app + path);
+    await expect(visitor.getByRole('link', { name: 'Permalink' })).toHaveCount(1);
+    await expect(visitor.getByRole('link', { name: 'Permalink' })).toHaveAttribute('href', link);
+    await expect(visitor.getByText(/Seed quote/).first()).toBeVisible();
+  } finally { await visitor.close(); }
+});
+
 test('profile is the only sign-out control and failed logout can be retried', async ({ page }) => {
   await signIn(page, 'admin');
   await expect(page.locator('#site-nav')).not.toContainText('Sign Out');
