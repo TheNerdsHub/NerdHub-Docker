@@ -21,6 +21,66 @@ test('a member can collapse and expand an individual quotee across views', async
   await expect(page.locator('.quote-group').filter({ has: alice }).getByRole('table')).toBeVisible();
 });
 
+for (const archived of [false, true]) {
+  test(`group controls work independently of sorting in ${archived ? 'Archived Quotes' : 'the library'}`, async ({ page }) => {
+    const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+    const ids = [];
+    try {
+      for (const name of ['Alex', 'Jo']) {
+        const saved = await page.request.post('/api/Quotes', { headers, data: {
+          quoteText: 'Group controls fixture ' + name, quotedPersons: [name], channelName: name, submitter: name,
+        } });
+        await expect(saved).toBeOK();
+        ids.push((await saved.json()).id);
+      }
+      if (archived) await expect(await page.request.put('/api/Quotes/archive', {
+        headers, data: { ids, archived },
+      })).toBeOK();
+      await page.goto('/quotes?q=Group+controls+fixture' + (archived ? '&archived=true' : ''));
+      const panel = page.getByRole('tabpanel');
+      const alex = panel.getByRole('button', { name: 'Alex', exact: true });
+      const jo = panel.getByRole('button', { name: 'Jo', exact: true });
+      const group = name => page.getByRole('group', { name: 'Group Quotes' }).getByRole('button', { name });
+      const sort = name => page.getByRole('group', { name: 'Sort Quotes' }).getByRole('button', { name });
+      await page.getByRole('button', { name: 'Edit Quotes' }).click();
+
+      for (const [index, grouping] of ['Person', 'Submitter', 'Channel'].entries()) {
+        await page.getByRole('tab', { name: ['Grid', 'Table', 'Kanban'][index] }).click();
+        await group(grouping).click();
+        await expect(alex).toHaveAttribute('aria-expanded', 'true');
+        await expect(panel.getByRole('button', { name: 'Select All By Alex' })).toHaveCount(index ? 0 : 1);
+        await alex.click();
+        for (const sorting of ['Submitter', 'Person', 'Time']) {
+          for (const descending of [true, false]) {
+            await sort(sorting).click();
+            await expect(sort(sorting)).toContainText(descending ? '↓' : '↑');
+            await expect(alex).toHaveAttribute('aria-expanded', 'false');
+            await expect(jo).toHaveAttribute('aria-expanded', 'true');
+            await expect(panel.getByText('1 Quote', { exact: true })).toHaveCount(2);
+            await expect(panel.getByRole('link', { name: 'Permalink' })).toHaveCount(1);
+            await alex.press('Enter');
+            await expect(alex).toHaveAttribute('aria-expanded', 'true');
+            await expect(panel.getByRole('link', { name: 'Permalink' })).toHaveCount(2);
+            await alex.press('Space');
+            await expect(alex).toHaveAttribute('aria-expanded', 'false');
+          }
+        }
+      }
+      await alex.click();
+      await sort('Number of Quotes').click();
+      await expect(group('Person')).toHaveAttribute('aria-pressed', 'true');
+      await expect(alex).toHaveAttribute('aria-expanded', 'false');
+      await sort('Number of Quotes').click();
+      await expect(alex).toHaveAttribute('aria-expanded', 'false');
+      await panel.getByRole('link', { name: 'Permalink' }).click();
+      await expect(panel.getByRole('heading', { name: 'Jo' })).toBeVisible();
+      await expect(jo).toHaveCount(0);
+    } finally {
+      for (const id of ids) await page.request.delete('/api/Quotes/' + id, { headers });
+    }
+  });
+}
+
 test('active quotee filters refresh after the last quote is archived or restored', async ({ page }) => {
   const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
   const person = 'Archive Filter Fixture';
