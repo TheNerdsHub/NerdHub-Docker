@@ -3,6 +3,75 @@ import { firstSteamId, restrictNetwork, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
+test('platform registry profile fields preserve friend codes, optional links and clearing after reload', async ({ page }) => {
+  const headers = { 'X-CSRF-TOKEN': await signIn(page, 'member') };
+  const profile = async () => (await page.request.get('/api/profile')).json();
+  const original = await profile();
+  const handles = [
+    ['Nintendo', 'nintendo', '0001-0023-0456', 'Friend code or handle'],
+    ['Epic Games', 'epic', 'Player.01', 'Epic display name'],
+    ['Meta', 'meta', 'First_Zero', 'Meta Horizon username'],
+    ['Battle.net', 'battlenet', 'Player#0001', 'BattleTag including the # suffix'],
+  ];
+  const edit = page.getByRole('button', { name: 'Edit Profile' });
+  const group = name => page.getByRole('group', { name, exact: true });
+  const copy = name => page.getByRole('button', { name: 'Copy ' + name + ' Handle' });
+  const link = name => page.getByRole('link', { name: 'Open ' + name + ' Profile' });
+  const save = async () => {
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(edit).toBeVisible();
+    await page.reload();
+    await expect(edit).toBeVisible();
+  };
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => { window.testClipboard = text; } } });
+  });
+  await page.goto('/profile');
+  try {
+    await edit.click();
+    for (const [name, , username, hint] of handles) {
+      const field = group(name).getByLabel('Username');
+      await expect(field).toHaveAttribute('placeholder', hint);
+      await field.fill(username);
+      await group(name).getByLabel('Profile URL').clear();
+      await expect(group(name).getByRole('checkbox')).not.toBeChecked();
+    }
+    await save();
+    for (const [name, , username] of handles) {
+      await copy(name).click();
+      expect(await page.evaluate(() => window.testClipboard)).toBe(username);
+      await expect(link(name)).toHaveCount(0);
+    }
+    await edit.click();
+    for (const [name, id, username] of handles) {
+      await group(name).getByLabel('Username').fill(id === 'meta' ? '' : username + '2');
+      await group(name).getByLabel('Profile URL').fill('https://example.org/' + id);
+    }
+    await save();
+    for (const [name, id, username] of handles) {
+      await expect(link(name)).toHaveAttribute('href', 'https://example.org/' + id);
+      if (id === 'meta') await expect(copy(name)).toHaveCount(0);
+      else await expect(page.getByText(username + '2', { exact: true })).toBeVisible();
+    }
+    await edit.click();
+    for (const [name] of handles) {
+      await group(name).getByLabel('Username').clear();
+      await group(name).getByLabel('Profile URL').clear();
+    }
+    await save();
+    const cleared = await profile();
+    for (const [name, id] of handles) {
+      await expect(copy(name)).toHaveCount(0);
+      await expect(link(name)).toHaveCount(0);
+      expect(cleared.platforms[id]).toBeUndefined();
+    }
+  } finally {
+    const restored = await page.request.put('/api/profile', { headers,
+      data: { revision: (await profile()).revision, displayName: original.displayName, platforms: original.platforms } });
+    expect(restored.ok()).toBe(true);
+  }
+});
+
 test('platform registry edits change an existing card, picker and private profile without a restart', async ({ page }) => {
   const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
   const admin = '/admin?section=platforms';
