@@ -105,10 +105,16 @@ test('an administrator reviews proof sent from each provider before links appear
       await button(review, 'Close').click();
       await button(accounts, 'Refresh Links').click();
       await expect(accounts.locator('a[href$="' + id + '"]')).toBeVisible();
+      if (provider === 'Discord') {
+        await expect(accounts.getByRole('link', { name: 'Manage Discord DMs for price alerts' }))
+          .toHaveAttribute('href', '/wishlists?view=alerts');
+      }
 
       const confirm = page.getByRole('dialog', { name: 'Disconnect ' + provider + '?' });
       await button(accounts, 'Disconnect ' + provider).click();
       await expect(confirm).toContainText('Game Night');
+      if (provider === 'Discord') await expect(confirm).toContainText('Discord price alerts will stop');
+      else await expect(confirm).not.toContainText('Discord price alerts');
       await button(confirm, 'Cancel').click();
       await button(accounts, 'Disconnect ' + provider).click();
       await button(confirm, 'Confirm Disconnect').click();

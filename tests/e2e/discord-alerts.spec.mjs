@@ -168,9 +168,33 @@ test('Discord DMs require a verified link, respect opt-out and only deliver fres
     await again();
     await link('disconnect');
     connected = false;
+    // Disconnection clears the subscription even before a bot polls the queue.
+    expect((await read()).discord).toMatchObject({ status: 'unlinked', subscribed: false });
     expect((await claim()).status()).toBe(204);
     expect((await read()).settings.discordDm).toBe(false);
     expect((await read()).inbox.length).toBeGreaterThan(0);
+
+    // Re-verifying the same account never restores old consent. An admin
+    // revocation also invalidates an outstanding delivery receipt.
+    await link('request');
+    const next = await profile();
+    const review = (action, revision, code) => reviewer.request.post(connections + '/review', {
+      headers: adminHeaders, data: { ...account, sessionId: reviewerId, action, confirmed: true,
+        memberId: row.memberId, revision, group, code },
+    });
+    expect((await review('approve', next.revision, next.links.find(link => link.provider === 'discord').code)).status()).toBe(204);
+    connected = true;
+    expect((await read()).discord).toMatchObject({ status: 'ready', subscribed: false });
+    expect((await claim()).status()).toBe(204);
+    await save({ discordDm: true });
+    await again();
+    const outstanding = await (await claim()).json();
+    expect((await review('revoke', (await profile()).revision)).status()).toBe(204);
+    connected = false;
+    await complete(outstanding, 'sent', 409);
+    const revoked = await read();
+    expect(revoked.discord).toMatchObject({ status: 'unlinked', subscribed: false });
+    expect(revoked.settings).toMatchObject({ targets, enabled: true, discordDm: false });
   } finally {
     if (connected) await link('disconnect');
     else if ((await profile()).links.some(item => item.provider === 'discord')) await link('cancel');
