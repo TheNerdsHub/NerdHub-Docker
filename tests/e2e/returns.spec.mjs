@@ -8,6 +8,19 @@ async function selectPlayers(page) {
   await page.getByLabel('Second fixture player').check();
 }
 
+async function center(link) {
+  return link.evaluate(element => {
+    element.scrollIntoView({ block: 'center', behavior: 'instant' });
+    return window.scrollY;
+  });
+}
+
+async function expectReturn(page, link, y) {
+  await expect(link).toBeFocused();
+  await expect(link).toBeInViewport();
+  await expect.poll(async () => Math.abs(await page.evaluate(() => window.scrollY) - y)).toBeLessThan(3);
+}
+
 // Replace the login without sending a focus or storage event to the page.
 // This exercises the Back path even when the session watcher has not run yet.
 async function otherLogin(page) {
@@ -74,7 +87,110 @@ test('returning to Manage Games as a regular member never replays an admin query
   expect(searches).toEqual([]);
 });
 
+test('a later planner page flags both an unavailable pick and a changed pick before explicit saving', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await signIn(page, 'member');
+  const { id } = await (await page.request.get('/api/Games/200')).json();
+  const alpha = {
+    id, name: 'Fixture Alpha', reason: 'Owners can join', owners: [], buyers: [], buyersNeeded: 0,
+    mode: { unverified: false, minPlayers: 2, maxPlayers: 4, connection: 'Online', stores: ['Steam'] },
+  };
+  const earlier = Array.from({ length: 24 }, (_, i) => ({
+    ...alpha, id: String(201 + i), name: i ? 'Earlier match ' + i : 'Fixture Alpine',
+  }));
+  const checks = [];
+  const saves = [];
+  await page.route('**/api/party/shortlists', route => {
+    if (route.request().method() === 'POST') saves.push(route.request().postDataJSON());
+    return route.fulfill({ json: { players: 2, items: saves.length ? [{ gameId: id, name: alpha.name }] : [] } });
+  });
+  await page.route('**/api/party/plan?*', route => {
+    const current = Number(new URL(route.request().url()).searchParams.get('page'));
+    const { checkPicks } = route.request().postDataJSON();
+    checks.push({ current, checkPicks });
+    const returning = checkPicks.includes(id);
+    const updated = returning ? { ...alpha, reason: 'One owner can host' } : alpha;
+    const available = returning ? [updated] : earlier;
+    return route.fulfill({ json: {
+      page: current, last: 2, total: 25, items: current === 1 ? earlier : [updated],
+      checkedPicks: available.filter(item => checkPicks.includes(item.id)),
+    } });
+  });
+  await page.goto('/game-night');
+  await selectPlayers(page);
+  await page.getByRole('button', { name: 'Find Games' }).click();
+  const pick = name => page.getByRole('article').filter({ hasText: name }).getByRole('button', { name: 'Add to Shortlist' });
+  await pick('Fixture Alpine').click();
+  const pagination = page.getByRole('navigation', { name: 'Matches' });
+  await pagination.getByRole('button', { name: 'Next' }).click();
+  await pick('Fixture Alpha').click();
+  const detail = page.getByRole('article').getByRole('link', { name: 'Fixture Alpha' });
+  await detail.click();
+  await page.getByRole('link', { name: 'Back to Game Night' }).click();
+  await expect(detail).toBeFocused();
+  await expect(pagination).toContainText('2 of 2');
+  await expect(page.getByRole('heading', { name: '25 Matches for 2 Players' })).toBeVisible();
+  await expect(page.getByText(/No longer available.*Fixture Alpine/)).toBeVisible();
+  await expect(page.getByText(/Match details changed for Fixture Alpha/)).toBeVisible();
+  await expect(page.getByRole('article')).toContainText('One owner can host');
+  expect(checks).toEqual([
+    { current: 1, checkPicks: [] }, { current: 2, checkPicks: ['201'] }, { current: 2, checkPicks: ['201', id] },
+  ]);
+  const save = page.getByRole('button', { name: 'Save Group Shortlist' });
+  await expect(save).toBeDisabled();
+  await page.getByRole('button', { name: 'Remove Fixture Alpine' }).click();
+  await expect(save).toBeEnabled();
+  expect(saves).toHaveLength(0);
+  await save.click();
+  await expect(page.getByText('Group shortlist saved.')).toBeVisible();
+  await expect(page.getByText(/Match details changed/)).toHaveCount(0);
+  expect(saves).toHaveLength(1);
+  expect(saves[0]).toMatchObject({ games: [id], plan: { status: 'both', size: 2 } });
+  expect(saves[0].plan).not.toHaveProperty('systems');
+});
+
 for (const width of [375, 1280]) {
+  test(`planner restores the exact link when a match is also on a late group shortlist at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 667 });
+    await signIn(page, 'member');
+    const { id } = await (await page.request.get('/api/Games/200')).json();
+    const shortlist = { players: 2, items: [{ name: 'Fixture Alpha', gameId: id, note: 'Shared match' }] };
+    let held;
+    await page.route('**/api/party/shortlists', async route => {
+      await held;
+      await route.fulfill({ json: shortlist });
+    });
+    await page.route('**/api/catalog/owners', async route => {
+      const owners = await (await route.fetch()).json();
+      const extra = Array.from({ length: 10 }, (_, i) => ({ steamId: '7656119800000001' + i, username: 'Other player ' + i }));
+      await route.fulfill({ json: [...owners, ...extra] });
+    });
+    await page.goto('/game-night');
+    const shared = page.locator('.shortlist').getByRole('link', { name: 'Fixture Alpha' });
+    const card = page.getByRole('article').getByRole('link', { name: 'Fixture Alpha' });
+    const filter = page.getByLabel('Search Players');
+    await filter.fill('First');
+    await page.getByLabel('First fixture player').check();
+    await filter.fill('Second');
+    await page.getByLabel('Second fixture player').check();
+    await expect(page.getByText('Players (2)')).toBeVisible();
+    for (const origin of ['shared before searching', 'match', 'shared after searching']) {
+      if (origin === 'match') await page.getByRole('button', { name: 'Find Games' }).click();
+      const link = origin === 'match' ? card : shared;
+      const y = await center(link);
+      await link.click();
+      let release;
+      held = new Promise(resolve => { release = resolve; });
+      try {
+        await page.getByRole('link', { name: 'Back to Game Night' }).click();
+        await expect(filter).toHaveValue('Second');
+        await expect(page.getByText('Players (2)')).toBeVisible();
+        if (origin !== 'shared before searching') await expect(card).toBeVisible();
+      } finally { release(); }
+      await expectReturn(page, link, y);
+    }
+  });
+
   test(`planner restores a private draft from two game visits at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 667 });
     await signIn(page, 'member');
@@ -94,6 +210,7 @@ for (const width of [375, 1280]) {
       await expect(link).toHaveAttribute('href', '/game-night');
       if (back) await page.goBack();
       else await link.click();
+      await expect(card.getByRole('link', { name: 'Fixture Alpha' })).toBeFocused();
       await expect(card.getByRole('button', { name: 'Shortlisted' })).toBeVisible();
       await expect(page.getByLabel('Party Play Status')).toHaveValue('confirmed');
       await expect(page.getByLabel('First fixture player')).toBeChecked();
