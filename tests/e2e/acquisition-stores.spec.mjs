@@ -24,6 +24,20 @@ test('a single Steam sale destination is visible, an unlinked title has none and
   await expect(section.getByRole('link', { name: 'GOG' })).toHaveAttribute('href', 'https://www.gog.com/game/alpine');
 });
 
+test('a free Steam observation from a different region cannot hide a US offer', async ({ page }) => {
+  for (const sort of ['name', 'price']) {
+    const response = await page.request.get('/api/catalog', { params: { search: '205', hideNoPrice: true, sort } });
+    expect((await response.json()).items).toMatchObject([{ appid: 205, priceStore: 'GOG',
+      priceObservation: { status: 'priced', country: 'us' }, priceOverview: { currency: 'USD', final: 1299 } }]);
+  }
+  await page.goto('/games/205');
+  await expect(page.locator('.pricing')).toContainText('$12.99');
+  const rows = page.locator('#storefronts .listing');
+  await expect(rows.filter({ hasText: 'Steam' })).toContainText('Unavailable');
+  await expect(rows.filter({ hasText: 'GOG' })).toContainText('$12.99');
+  await expect(rows.filter({ hasText: 'Free' })).toHaveCount(0);
+});
+
 for (const width of [375, 1280]) {
   test('grouped storefronts distinguish links and historical offers at ' + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });
@@ -36,6 +50,7 @@ for (const width of [375, 1280]) {
     await expect(section.getByRole('link', { name: 'Xbox' })).toHaveCount(1);
     await expect(section.getByText('Link only')).toHaveCount(2);
     await expect(section).toContainText('$12.99 · Last known');
+    await expect(section).toContainText('Observed');
     await expect(section).toContainText('Expired');
     await expect(section).not.toContainText('$5.99');
     await expect(page.locator('.pricing')).toHaveCount(0);

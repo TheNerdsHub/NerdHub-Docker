@@ -45,8 +45,13 @@ test('a target at capacity supports cancel, validation, conflicts and edits with
     await page.getByRole('button', { name: 'Cancel' }).click();
     await edit.click();
     await expect(price).toHaveValue('12.34');
-    await put(await settings());
+    await page.route('**' + path, route => route.fulfill({ status: 503, json: 'Could not save the target.' }), { times: 1 });
     await price.fill('7.75');
+    await save.click();
+    await expect(page.getByRole('alert')).toContainText('Could not save');
+    await expect(price).toHaveValue('7.75');
+    expect((await settings()).targets[0].amount).toBe(1234);
+    await put(await settings());
     await save.click();
     await expect(page.getByRole('alert')).toContainText('changed');
     await page.getByRole('button', { name: 'Reload Alerts' }).click();
@@ -64,4 +69,40 @@ test('a target at capacity supports cancel, validation, conflicts and edits with
   } finally {
     await put({ ...original, revision: (await settings()).revision });
   }
+});
+
+test('a delayed reload after a conflict never attaches a newer revision to an old Deals draft', async ({ page }) => {
+  await signIn(page, 'member');
+  const path = '/api/wishlist-deals/alerts';
+  const saved = await (await page.request.get(path)).json();
+  let reads = 0;
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  await page.route('**' + path, async route => {
+    if (route.request().method() === 'PUT') {
+      await route.fulfill({ status: 409, json: 'Your alerts changed.' });
+      return;
+    }
+    const revision = ++reads;
+    if (revision > 1) await delayed;
+    await route.fulfill({ json: { ...saved, settings: { ...saved.settings, revision,
+      targets: [{ appId: 200, name: 'Fixture Alpha', amount: revision === 1 ? 1234 : 500 }] } } });
+  });
+  await page.goto('/wishlists');
+  await page.getByRole('button', { name: 'Deals & Overlap' }).click();
+  const game = page.getByRole('article').filter({ hasText: 'Fixture Alpha' });
+  const price = game.getByLabel('Target Price (USD)');
+  await game.getByRole('button', { name: /Edit Target.*12\.34/ }).click();
+  await price.fill('2.75');
+  await game.getByRole('button', { name: 'Save Target' }).click();
+  await expect(game.getByRole('alert')).toContainText('changed');
+  try {
+    await game.getByRole('button', { name: 'Reload Alerts' }).click();
+    await expect.poll(() => reads).toBe(2);
+    await expect(game).toBeVisible();
+    await expect(price).toHaveCount(0);
+    await expect(game.getByRole('button', { name: /Edit Target/ })).toHaveCount(0);
+  } finally { release(); }
+  await game.getByRole('button', { name: /Edit Target.*5\.00/ }).click();
+  await expect(price).toHaveValue('5');
 });

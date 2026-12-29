@@ -36,7 +36,14 @@ games.games.insertMany([
   { appid: 202, name: 'Fixture Free', isFree: true, priceObservation: { status: 'free', country: 'us', checkedAt: date, observedAt: date }, platforms: { windows: true }, notes: '   ' },
   { appid: 203, name: 'Fixture Unpriced', priceOverview: price(899, '$8.99', 60) },
   { appid: 204, name: 'Fixture Stale', priceOverview: price(799, '$7.99', 65) },
-  { appid: 205, name: 'Fixture Blocklisted', priceOverview: price(1299, '$12.99') }
+  // A previous store region reported this game as free. The matching US
+  // listing should still win, even when Steam has a cached isFree flag.
+  { appid: 205, name: 'Fixture Blocklisted', isFree: true,
+    priceObservation: { status: 'free', country: 'ca', checkedAt: date, observedAt: date },
+    usPrices: { checkedAt: date, stale: false, offers: [
+      { store: { name: 'GOG', url: 'https://www.gog.com/game/fixture-205', priority: 2 },
+        price: price(1299, '$12.99'), expiry: null },
+    ] } }
 ].map(game => ({
   LastModifiedTime: date.toISOString(),
   headerImage: '/TheNerdsStill.png',
