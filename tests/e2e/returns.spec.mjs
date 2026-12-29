@@ -440,10 +440,30 @@ for (const width of [375, 1280]) {
     await expectReturn(page, card, y);
   });
 
-  test(`one return restores wishlist filters at ${width}`, async ({ page }) => {
+  test(`a duplicate wishlist row cannot displace the selected account or its filters at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 667 });
     await signIn(page, 'member');
+    const endpoint = '/api/steam/wishlists?steamId=' + secondSteamId;
+    const response = await page.request.get(endpoint);
+    await expect(response).toBeOK();
+    const selected = await response.json();
+    expect(selected.items).toMatchObject([{ appId: 200, name: 'Fixture Alpha', priority: 1 }]);
+    // The seeded account has duplicates. New servers normalize the response.
+    // Also exercise the new frontend against an older, unsorted response.
+    const duplicate = { ...selected.items[0], priority: 20, name: 'Lower-priority duplicate' };
+    await page.route('**' + endpoint, route =>
+      route.fulfill({ json: { ...selected, items: [duplicate, ...selected.items] } }));
     await page.goto('/wishlists');
+    const account = page.getByLabel('Linked Account');
+    await account.selectOption(secondSteamId);
+    const item = page.getByRole('table').getByRole('link', { name: 'Fixture Alpha' });
+    await expect(page.getByText('1 item', { exact: true })).toBeVisible();
+    await expect(item).toHaveCount(1);
+    await item.click();
+    await expect(page.getByRole('link', { name: 'Back to Wishlists' })).toBeVisible();
+    await page.goBack();
+    await expect(account).toHaveValue(secondSteamId);
+    await expect(item).toBeFocused();
     await page.getByRole('button', { name: 'Deals & Overlap' }).click();
     const search = page.getByPlaceholder('Search Wishlists');
     await search.fill('Alpha');
@@ -454,6 +474,47 @@ for (const width of [375, 1280]) {
     await expect(search).toHaveValue('Alpha');
     await expect(page.getByLabel('Two or More People')).toBeChecked();
     await expect(result).toBeFocused();
+    await page.getByRole('button', { name: 'By Account' }).click();
+    await expect(account).toHaveValue(secondSteamId);
+  });
+
+  test(`a later Deals & Overlap page restores all filters, scroll and focus at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 667 });
+    await signIn(page, 'member');
+    const queries = [];
+    await page.route('**/api/wishlist-deals?*', route => {
+      const query = Object.fromEntries(new URL(route.request().url()).searchParams);
+      queries.push(query);
+      const items = Array.from({ length: 12 }, (_, index) => ({
+        appId: 1000 + index, name: 'Fixture deal ' + index, inCatalog: true, interested: ['First', 'Second'],
+        offers: [{ offer: { store: 'Steam', status: 'free', current: true }, compatible: true }],
+      }));
+      if (query.page === '2') Object.assign(items.at(-1), { appId: 200, name: 'Fixture Alpha' });
+      return route.fulfill({ json: { items, stores: ['Steam'], total: 24, pageSize: 12, country: 'us', currency: 'USD' } });
+    });
+    await page.goto('/wishlists');
+    await page.getByRole('button', { name: 'Deals & Overlap' }).click();
+    const store = page.getByRole('combobox', { name: 'Store', exact: true });
+    const shared = page.getByLabel('Two or More People');
+    const sales = page.getByLabel('On Sale or Free');
+    const search = page.getByPlaceholder('Search Wishlists');
+    await store.selectOption('Steam');
+    await shared.check();
+    await sales.check();
+    await search.fill('Fixture');
+    await page.getByRole('button', { name: 'Next' }).click();
+    const link = page.getByRole('link', { name: 'Fixture Alpha' });
+    const y = await center(link);
+    expect(y).toBeGreaterThan(0);
+    await link.click();
+    await page.getByRole('link', { name: 'Back to Wishlists' }).click();
+    await expectReturn(page, link, y);
+    await expect(page.getByText('Page 2 of 2')).toBeVisible();
+    await expect(store).toHaveValue('Steam');
+    await expect(shared).toBeChecked();
+    await expect(sales).toBeChecked();
+    await expect(search).toHaveValue('Fixture');
+    expect(queries.at(-1)).toMatchObject({ search: 'Fixture', store: 'Steam', shared: 'true', sales: 'true', page: '2' });
   });
 }
 
