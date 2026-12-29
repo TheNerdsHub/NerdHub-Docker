@@ -3,6 +3,13 @@ import { app, restrictNetwork, signIn } from './support.mjs';
 
 const directory = '/api/profile/connections/directory';
 const button = (root, name) => root.getByRole('button', { name, exact: true });
+async function expectClaimed(page, names) {
+  for (const name of names) {
+    const row = page.getByRole('row').filter({ has: button(page, 'Edit ' + name) });
+    await expect(row.getByText('Claimed', { exact: true })).toBeVisible();
+    await expect(button(row, 'Link Profile for ' + name)).toHaveCount(0);
+  }
+}
 const shot = (element, name) => element.screenshot({ path: '/artifacts/' + name + '.png', animations: 'disabled' });
 async function get(page, path) {
   const response = await page.request.get(path);
@@ -61,6 +68,9 @@ test('one admin links an Authentik member before first sign-in by choosing a Ste
   await expect(dialog.getByRole('status')).toHaveText('Linked 1 profile.');
   await button(dialog, 'Close').click();
 
+  await expectClaimed(page, ['ForestFox', 'Ember Fox', 'NightPine']);
+  await page.reload();
+  await expectClaimed(page, ['ForestFox', 'Ember Fox', 'NightPine']);
   const context = await browser.newContext({ baseURL: app, ignoreHTTPSErrors: true });
   try {
     await restrictNetwork(context);
@@ -107,10 +117,7 @@ test('one admin links an Authentik member before first sign-in by choosing a Ste
     await expect(dialog.getByRole('status')).toHaveText('Linked 1 profile.');
     expect((await profile()).accounts.steamAccounts.map(row => row.steamId)).toEqual([primary, first, second, third]);
     await button(dialog, 'Close').click();
-    await button(page, 'Link Profile for NightPine').click();
-    await expect(dialog).toContainText('already linked');
-    await expect(button(dialog, 'Review Links')).toBeDisabled();
-    await button(dialog, 'Close').click();
+    await expectClaimed(page, ['ForestFox', 'Ember Fox', 'NightPine', 'SnowBirch']);
 
     // After removal the shortcut must reopen the original primary, not the detached alt.
     await button(page, 'Unlink SnowBirch').click();
@@ -126,6 +133,9 @@ test('one admin links an Authentik member before first sign-in by choosing a Ste
     await button(dialog, 'Save Links').click();
     await expect(dialog.getByRole('status')).toHaveText('Linked 1 profile.');
     expect((await profile()).accounts.steamAccounts.map(row => row.steamId)).toEqual([primary, first, second]);
+    await button(dialog, 'Close').click();
+    await expectClaimed(page, ['ForestFox', 'Ember Fox', 'NightPine']);
+    await expect(button(page, 'Link Profile for SnowBirch')).toBeVisible();
   } finally {
     await context.close();
   }
@@ -159,10 +169,22 @@ test('on mobile, admins can review, edit and batch-link Steam-only and Discord-o
   await page.setViewportSize({ width: 375, height: 780 });
   await button(dialog, 'Save Links').click();
   await expect(dialog.getByRole('status')).toHaveText('Linked 2 profiles.');
+  await button(dialog, 'Close').click();
+  await expectClaimed(page, ['Juno Ray', 'Kite Owl']);
   const roster = await get(page, directory);
   const links = name => roster.members.find(person => person.login === name).links;
   expect(links('fixture-juno')).toMatchObject([{ accountId: discordId, provider: 'discord' }]);
   expect(links('fixture-kite')).toMatchObject([{ accountId: steamId, provider: 'steam' }]);
+
+  await button(page, 'Review Profile Links').click();
+  const review = page.getByRole('dialog', { name: 'Review Profile Links' });
+  await button(review.getByRole('region', { name: 'fixture-juno', exact: true }), 'Revoke Discord').click();
+  await review.getByRole('checkbox').check();
+  await button(review, 'Revoke Link').click();
+  await expect(review.getByRole('status')).toContainText('link revoked');
+  await button(review, 'Close').click();
+  await expect(button(page, 'Link Profile for Juno Ray')).toBeVisible();
+  await expectClaimed(page, ['Kite Owl']);
 });
 
 test('a solo admin can link their own account only after reviewing a newly attached alt', async ({ page }) => {

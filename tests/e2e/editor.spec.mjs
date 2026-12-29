@@ -174,15 +174,32 @@ test('editing a merged sibling requires its current root, and undo keeps both ed
       const edition = await draft(left.id);
       expect(edition).toMatchObject({ rootId: right.id, edition: { id: left.id, name: left.name } });
       const change = { expectedRevision: edition.edition.editRevision, name: 'Aurora Special Reissue', header: upload,
+        storefronts: [{ name: 'Xbox', url: 'https://www.xbox.com/game/aurora' }],
         searchAliases: ['Polar twins', 'Polar twins DX'] };
       await write(left.id, change, 409);
       await write(left.id, { ...change, expectedRootId: right.id });
-      await write(right.id, { expectedRevision: right.editRevision, searchAliases: ['Polar twins'] });
+      await write(right.id, { expectedRevision: right.editRevision, searchAliases: ['Polar twins'],
+        storefronts: [{ name: 'PlayStation', url: 'https://store.playstation.com/game/aurora' }] });
       expect(await read('/api/catalog?search=polar+twins')).toMatchObject({ total: 1, items: [{ id: right.id }] });
       expect(await read('/api/catalog?search=twins+dx')).toMatchObject({ total: 1, items: [{ id: right.id }] });
       expect((await draft(right.id)).edition).toMatchObject({ name: right.name, headerImage: null });
       expect((await draft(left.id)).edition.name).toBe(change.name);
-      await page.goto('/games/' + left.id);
+      await page.goto('/games/' + right.id);
+      const hero = page.locator('.detail-hero');
+      await expect(hero.locator('.availability')).toContainText('PlayStation');
+      await expect(hero.locator('.availability')).not.toContainText('Xbox');
+      await hero.getByRole('link', { name: 'Compare platforms and stores by edition' }).click();
+      const editions = page.getByRole('region', { name: 'Merged Entries' });
+      await expect(editions).toBeInViewport();
+      await expect(editions.locator('[aria-current="page"]')).toContainText('From PlayStation');
+      const sibling = editions.getByRole('link', { name: change.name });
+      await expect(sibling).toHaveAccessibleDescription(/Xbox.*From Xbox/);
+      await editions.screenshot({ path: '/artifacts/availability-editions.png', animations: 'disabled' });
+      await sibling.press('Enter');
+      await expect(page).toHaveURL(new RegExp('/games/' + left.id + '$'));
+      await expect(hero.locator('.availability')).toContainText('Xbox');
+      await expect(editions.locator('[aria-current="page"]')).toContainText(change.name);
+      await expect(page.locator('#storefronts').getByRole('link', { name: 'Xbox' })).toBeVisible();
       await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
       const form = page.getByRole('region', { name: 'Edit Game Details' });
       const selection = form.getByLabel('Edition to Edit');
@@ -257,8 +274,29 @@ test('phone editor previews uploads and updates cards, both tabs and Discord wit
     await form.getByLabel('Upload Portrait').setInputFiles(coverPng);
     await expect(form.getByAltText('Portrait preview')).toBeVisible();
     await expect(form.getByText('2 × 2')).toHaveCount(2);
+    const collapse = form.getByRole('button', { name: 'Collapse All' });
+    const expand = form.getByRole('button', { name: 'Expand All' });
+    await collapse.press('Space');
+    await expect(collapse).toBeFocused();
+    await expect(form.locator('details[open]')).toHaveCount(0);
+    await expect(form.getByLabel('Game Title', { exact: true })).toBeHidden();
+    await expect(form.getByRole('button', { name: 'Save Changes' })).toBeVisible();
+    await form.screenshot({ path: '/artifacts/edit-game-sections.png', animations: 'disabled' });
+    await form.getByText('Additional Owners', { exact: true }).press('Enter');
+    await expect(form.locator('details[open]')).toHaveCount(1);
+    await expand.press('Enter');
+    await expect(form.locator('details:not([open])')).toHaveCount(0);
+    await expect(form.getByLabel('Product Link 1')).toHaveValue('https://www.gog.com/game/winter');
+    await expect(form.getByAltText('Header preview')).toBeVisible();
     expect(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await form.screenshot({ path: '/artifacts/game-editor-375.png' });
+    const title = form.getByLabel('Game Title', { exact: true });
+    await title.fill('');
+    await collapse.click();
+    await form.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(title).toBeFocused();
+    await title.fill('Winter Edition Deluxe');
+    await collapse.click();
     await form.getByRole('button', { name: 'Save Changes' }).click();
     await expect(form).toHaveCount(0);
     for (const tab of [page, other]) {
@@ -363,5 +401,57 @@ test('a background edit leaves the open draft intact and a stale save can only b
   } finally {
     await other.close();
     await remove(endpoint(id));
+  }
+});
+
+test('mobile editor corrects, hides and restores automatic store links independently', async ({ page }) => {
+  const { read, draft, write } = await editor(page);
+  const { items } = await read('/api/catalog?search=Local%20fixture%2050');
+  const { id } = items.find(item => item.name === 'Local fixture 50');
+  const original = await draft(id);
+  expect(original.manualFields).not.toContain('storefronts');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/games/' + id);
+  const panel = page.getByRole('region', { name: 'Edit Game Details' });
+  const button = name => panel.getByRole('button', { name, exact: true });
+  const open = async () => {
+    await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
+    await panel.getByText('Store Links', { exact: true }).click();
+  };
+  const save = async () => {
+    await button('Save Changes').click();
+    await expect(panel).toHaveCount(0);
+    return draft(id);
+  };
+  try {
+    await open();
+    await button('Hide Xbox').click();
+    await button('Edit Link for Microsoft Store').click();
+    await expect(panel.getByLabel('Product Link 1')).toBeFocused();
+    const url = 'https://www.microsoft.com/store/revised';
+    await panel.getByLabel('Product Link 1').fill(url);
+    await expect(button('Restore Xbox')).toBeVisible();
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    const edited = await save();
+    expect(edited.excludedStoreIds).toEqual(['xbox']);
+    expect(edited.edition.storefronts).toMatchObject([{ storeId: 'microsoft', source: 'Manual', url }]);
+
+    await open();
+    await button('Use IGDB for Microsoft Store').click();
+    const partial = await save();
+    expect(partial.excludedStoreIds).toEqual(['xbox']);
+    expect(partial.edition.storefronts).toMatchObject([{ storeId: 'microsoft', source: 'IGDB', productId: 'pc' }]);
+
+    await open();
+    await button('Restore Xbox').click();
+    await expect(button('Hide Xbox')).toBeVisible();
+    const restored = await save();
+    expect(restored.edition.storefronts).toEqual(original.edition.storefronts);
+    expect(restored.manualFields).not.toContain('storefronts');
+  } finally {
+    const current = await draft(id);
+    if (current.manualFields.includes('storefronts')) {
+      await write(id, { expectedRevision: current.edition.editRevision, restoreFields: ['storefronts'] });
+    }
   }
 });

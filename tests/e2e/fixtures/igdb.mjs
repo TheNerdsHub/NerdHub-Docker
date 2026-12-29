@@ -11,7 +11,25 @@ function game(id) {
     id, name, slug: name.toLowerCase().replaceAll(' ', '-'), summary: name + ' summary.',
     first_release_date: 1704067200, game_type: { type: id === 970101 ? 'Edition' : 'Main Game' },
     ...(id === 970102 ? { name: 'Night Crossing', slug: 'night-crossing', game_type: { type: 'Mod' }, parent_game: 970017 } : {}),
+    ...(id === 970014 ? { ports: [971301] } : {}),
     platforms: [platform],
+    ...(id === 970007 || id === 970008 ? {
+      // One explicit platform has no product link. Other sellers provide only a product ID.
+      platforms: [platform, { id: 130, name: 'Nintendo Switch' }, { id: 14, name: 'Mac' }],
+      external_games: [
+        { game: id, external_game_source: { name: 'Microsoft' }, uid: '9TEST0000001', platform },
+        { game: id, external_game_source: { name: 'Google Play' }, uid: 'org.example.sunrise' },
+        { game: id, external_game_source: { name: 'App Store' }, uid: '123456789' },
+        { game: id + 1, external_game_source: { name: 'Steam' }, uid: '999998' },
+      ],
+      websites: [
+        { url: 'https://store.playstation.com/en-us/concept/10001234' },
+        { url: 'https://www.nintendo.com/us/store/products/sunrise-switch/' },
+        { url: 'https://example.org/wiki/sunrise' },
+      ],
+    } : {}),
+    ...(id === 970009 ? { external_games: ['3411', '3412'].map(uid =>
+      ({ game: id, external_game_source: { name: 'Steam' }, uid })) } : {}),
     genres: [{ id: 9, name: 'Puzzle' }],
     involved_companies: [
       { company: { id: 60, name: 'Observatory' }, developer: true },
@@ -68,6 +86,22 @@ export async function serveIgdb(request, response, url, { json, form, observatio
   }
   if (url.pathname === '/v4/multiquery') {
     observations.push({ kind: 'igdb-search' });
+    if (query.includes('where version_parent = 970014;') && query.includes('where id = (971301);')) {
+      const candidate = (id, name, url, kind, extra = {}) =>
+        ({ id, name, websites: [{ url }], game_type: { type: kind }, ...extra });
+      const title = 'Linked title 970014';
+      return json(response, [
+        { name: 'linked', result: [candidate(971301, 'Northern Crossing', 'https://www.nintendo.com/us/store/products/northern-crossing-switch/',
+          'Port', { platforms: [{ name: 'Nintendo Switch' }] })] },
+        { name: 'editions', result: [candidate(971302, 'Northern Crossing Gold', 'https://www.gog.com/en/game/northern_crossing_gold',
+          'Main Game', { version_parent: 970014 })] },
+        { name: 'title', result: query.includes('search "' + title + '";') ? [
+          candidate(971303, title, 'https://play.google.com/store/apps/details?id=test.north.crossing', 'Main Game'),
+          candidate(971304, title, 'https://apps.apple.com/us/app/addon/id999999999', 'DLC Addon'),
+          candidate(971305, title + ' II', 'https://store.steampowered.com/app/998877', 'Main Game'),
+        ] : [] },
+      ]);
+    }
     const matches = query.includes('search "Polaris";');
     return json(response, [
       { name: 'editions', result: matches ? [game(970101)] : [] },

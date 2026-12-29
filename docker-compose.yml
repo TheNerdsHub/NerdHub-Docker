@@ -24,6 +24,7 @@ services:
       Auth__AdminSubject: ${OIDC_ADMIN_SUBJECT:-}
       Auth__AdminGroup: ${OIDC_ADMIN_GROUP:-}
       Auth__ProfileSettingsUrl: ${OIDC_PROFILE_SETTINGS_URL:-}
+      Auth__ImportAuthentikAvatar: ${OIDC_IMPORT_AUTHENTIK_AVATAR:-true}
       Auth__TrustedProxy: ${APP_TRUSTED_PROXY:-}
       Auth__DiscordApiToken: ${NERDHUB_API_TOKEN:?Set a shared app and Discord API token}
       Auth__DataProtectionPath: /app/keys
@@ -34,7 +35,6 @@ services:
       Community__Calendar: ${COMMUNITY_CALENDAR_URL:-}
       Community__FileShare: ${COMMUNITY_FILE_SHARE_URL:-}
       Community__KnowledgeBase: ${COMMUNITY_KNOWLEDGE_BASE_URL:-}
-      Community__BracketMaker: ${COMMUNITY_BRACKET_MAKER_URL:-}
     healthcheck:
       test: ["CMD", "dotnet", "NerdHub-Backend.dll", "--readiness-probe"]
       interval: 15s

@@ -46,6 +46,7 @@ To run one group while developing:
 
 ```sh
 ./tests/e2e/run.sh api.spec.mjs
+./tests/e2e/run.sh acquisition-stores.spec.mjs catalog-availability.spec.mjs editor.spec.mjs availability-jobs.spec.mjs platforms.spec.mjs
 ./tests/e2e/run.sh profile-assignments.spec.mjs member-profiles.spec.mjs
 ./tests/e2e/run.sh browser.spec.mjs
 ./tests/e2e/run.sh frontend-features.spec.mjs
@@ -99,6 +100,14 @@ This overlay enables IGDB and SteamGridDB with fixture credentials and local TLS
 IGDB, SteamGridDB and their image hosts. The standard suite keeps both providers disabled.
 Both use the internal Compose network.
 
+The same provider tests exact product links, platform evidence, review of related editions
+and all three refresh scopes. A corrected URL and a hidden seller survive the next refresh.
+When two products compete for a store, an administrator chooses one in the editor and the
+worker checks that the warning clears. A native Steam app keeps its fixed product page.
+The admin guide uses `availability-overrides.png` and `availability-review.png` from this
+run. The card, detail, filters, editions, platform settings and editor examples come from
+the regular suite. All of them use synthetic data.
+
 Twenty synthetic linked titles cover PC and console artwork, screenshots, portrait-only games and missing
 images. A separate title simulates an outage on a single-game lookup. Tests check paging, image dimensions,
 protected uploads and Steam headers, revision-bound previews, relinking and individual restores. The
@@ -118,7 +127,7 @@ The fixture IDs and image paths are synthetic. They cannot measure provider cove
 - Run `./tests/vm-release.sh` to exercise the VM-only helper. It uses a synthetic Compose file environment and mocks the checkout, image pulls, service replacement, readiness and Discord registration.
 - Run `./tests/e2e/run.sh --quote-storage` to inspect raw MongoDB documents after an admin corrects dialogue, undoes an unrelated alias merge and the bot retries the same message. The same drill previews 3,301 shared quotes over 331 pages, replaces one speaker and verifies every stored correction, co-speaker and audit entry. An archived quote and a case mismatch stay untouched. The full suite runs these checks before the outage test.
 - Run `./tests/e2e/run.sh --restore-drill` to seed, dump and restore fixture databases between two temporary MongoDB processes with networking disabled outside the container. The drill checks records, archived quote visibility, speaker aliases, indexes, a stored cover and a pending Discord price digest. It compares message nonces, consent, delivery receipts and both sparse indexes after restore. It also exercises the dry run and repeated application of quote configuration cleanup and profile visibility rollback. The rollback check compares the restored handles, account mappings, verification history and unique ownership index. The bracket drill also checks a missing issuer, dry run, conflicting target, interrupted migration, unchanged browser picks and a repeated conversion. It never connects to a deployment.
-- Run `./tests/e2e/run.sh --catalog-benchmark` to compare the first catalog page, the same page without a count, and search across 5,057 titles with 0, 1 and 100 merges. The artifacts include timing samples and MongoDB execution plans. This benchmark runs separately from the regular suite.
+- Run `./tests/e2e/run.sh --catalog-benchmark` to compare the first catalog page, the same page without a count, search, and the combined platform, seller and ownership filters across 5,057 titles with 0, 1 and 100 merges. The artifacts include timing samples and MongoDB execution plans. This benchmark runs separately from the regular suite.
 - Run `./tests/e2e/run.sh --member-benchmark` for an authenticated session with 5,000 additional reviewed titles, 15,000 conversations yielding 45,000 speaker placements and 50 wishlists with 2,000 games each. The fixture checks the first two pages of a party filter and grouped search, then saves a single target and checks that the inbox holds one alert. After at least 12 warm-up rounds and nine seconds, it records 21 samples per action in `member-benchmark.json`. Times include the local HTTP round trip and JSON parsing. Compare the same fixture and hardware with other heavy jobs idle. Only correctness affects pass or fail.
 - Run `./tests/e2e/run.sh --price-benchmark` to refresh 5,057 fixture records with one worker, simulated Steam and IsThereAnyDeal services, and eight prior offers per generated game. It counts requests, checks write acknowledgements and retries one mismatched currency. Inspect `prices.json` and the before/after memory snapshots. VmHWM is the lifetime peak resident size of the app process in KiB. It includes startup and interactive requests.
 - Run `./tests/e2e/run.sh responsive.spec.mjs` to capture the browser sweep and verify actions, widths, keyboard focus, orientation, and simulated zoom. See `layouts/` in the output. The light-theme zoom case uses the CSS viewport and device pixel ratio corresponding to 200% zoom.

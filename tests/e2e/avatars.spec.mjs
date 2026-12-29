@@ -41,6 +41,21 @@ test('profile reads the ID-token image and settings link across fresh sessions',
   expect((await login('replacement')).avatar).toBe(identity + '/avatar/replacement.png');
   await expect.poll(() => image.evaluate(img => img.naturalWidth)).toBe(2);
   await logout();
+
+  const imported = '/api/session/avatar';
+  expect((await page.request.get(imported)).status()).toBe(401);
+  for (const [variant, width] of [['upload-first', 64], ['upload-replacement', 2]]) {
+    expect((await login(variant)).avatar).toBe(imported);
+    await expect.poll(() => image.evaluate(img => img.naturalWidth)).toBe(width);
+    const response = await page.request.get(imported);
+    expect(response.headers()['content-type']).toBe('image/webp');
+    expect(response.headers()['cache-control']).toBe('no-store');
+    await logout();
+  }
+  expect((await login('none')).avatar).toBeNull();
+  expect((await page.request.get(imported)).status()).toBe(404);
+  await logout();
+
   expect((await login('broken', 'admin')).avatar).toBe(identity + '/avatar/broken.png');
   await expect(fallback).toBeVisible();
   await expect(image).toHaveCount(0);

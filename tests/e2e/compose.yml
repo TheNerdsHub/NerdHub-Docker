@@ -120,6 +120,7 @@ services:
       Auth__ClientSecret: fixture-client-secret
       Auth__AdminGroup: nerdhub-admins
       Auth__ProfileSettingsUrl: "https://fixtures/if/user/#/settings"
+      Auth__ImportAuthentikAvatar: "true"
       Authentik__Token: fixture-directory-read
       Authentik__GroupId: 612d34b4-713b-4944-9d95-e569591c6276
       Auth__DiscordApiToken: fixture-bot-token

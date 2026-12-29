@@ -303,7 +303,7 @@ test('an admin compares artwork, restores each slot and reviews an exact IGDB re
   await search.clear();
   await expect(panel.getByAltText('IGDB screenshot sc970012')).toHaveCSS('object-fit', 'cover');
   await expect(panel.getByAltText('IGDB artwork narrow970012')).toHaveCSS('object-fit', 'contain');
-  await snap(panel.locator('details[open]'), 'artwork-desktop');
+  await snap(panel.locator('details[open]').filter({ has: page.getByText('Artwork', { exact: true }) }), 'artwork-desktop');
   await snap(panel.locator('.alternatives'), 'alternatives-desktop');
   await page.setViewportSize({ width: 375, height: 812 });
   await snap(panel.locator('.slots'), 'artwork-phone');
@@ -351,6 +351,43 @@ test('an admin compares artwork, restores each slot and reviews an exact IGDB re
   await expect(hero).toHaveAttribute('src', cdn + 't_720p/ar970100.jpg');
   await expect(portrait).toHaveAttribute('src', cdn + 't_cover_big/co970100.jpg');
   expect((await draft(id)).edition.igdbId).toBe(970100);
+});
+
+test('an admin can inspect a related store page and add just that link without relinking the edition', async ({ page }) => {
+  const { call, draft } = await admin(page);
+  const id = editionId(14);
+  const before = await draft(id);
+  const path = item(id) + '/store-suggestions?expectedRevision=';
+  await call(path + (before.edition.editRevision + 1), 409);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/games/' + id);
+  await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
+  const editor = page.getByRole('region', { name: 'Edit Game Details' });
+  await editor.getByText('Store Links', { exact: true }).click();
+  const review = editor.getByRole('region', { name: 'Find Missing Links' });
+  const title = review.getByRole('searchbox');
+  await title.fill('Linked title 970014');
+  await title.press('Enter');
+  await expect(review.getByRole('button', { name: /to draft/ })).toHaveCount(3);
+  for (const reason of ['Related edition', 'Related port', 'Title match only']) await expect(review).toContainText(reason);
+  await expect(review).not.toContainText('971304');
+  await expect(review).not.toContainText('971305');
+  await expect(review.getByRole('link', { name: 'Search Steam' })).toHaveAttribute('href', /search.*Linked%20title%20970014/);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  const url = 'https://www.nintendo.com/us/store/products/northern-crossing-switch/';
+  await expect(review.getByRole('link', { name: /^Nintendo/ })).toHaveAttribute('href', url);
+  await review.getByRole('button', { name: 'Add Nintendo to draft for Northern Crossing' }).click();
+  await expect(editor.getByLabel('Product Link 1')).toHaveValue(url);
+  await expect(review.getByRole('button', { name: /to draft/ })).toHaveCount(2);
+  expect(await draft(id)).toEqual(before);
+  await editor.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(editor).toBeHidden();
+  const saved = (await draft(id)).edition;
+  expect(saved.igdbId).toBe(970014);
+  expect(saved.storefronts).toMatchObject([{ storeId: 'nintendo', source: 'Manual', url }]);
+  const next = await call(path + saved.editRevision);
+  expect(next.candidates.map(row => row.igdbId)).toEqual([971302, 971303]);
+  expect(next.searches.some(row => row.storeId === 'nintendo')).toBe(false);
 });
 
 test('an IGDB outage leaves manual uploads available in the editor', async ({ page }) => {
@@ -579,4 +616,147 @@ test('a member adds an IGDB mod once and the parent ID leads admins to its base 
     if (id) await expect(await reviewer.request.delete(item(id), { headers: review.headers })).toBeOK();
     await reviewer.close();
   }
+});
+
+test('exact IGDB links, availability jobs, manual corrections and exclusions use the same edition', async ({ page }) => {
+  const { call, draft, headers, edit, preview } = await admin(page);
+  const run = async (options, button) => {
+    const data = { kind: 'availability', ...options };
+    const response = button ? (await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/update-jobs'),
+      button.click(),
+    ]))[0] : await page.request.post('/api/update-jobs', { headers, data });
+    if (button) expect(response.request().postDataJSON()).toEqual(data);
+    expect(response.status()).toBe(202);
+    const { operationId } = await response.json();
+    let job;
+    await expect.poll(async () => {
+      job = await call('/api/update-jobs/' + operationId);
+      return job.progress;
+    }, { timeout: 25000 }).toBe(100);
+    expect(job.phase, JSON.stringify(job.result)).toBe('Completed');
+    return job.result;
+  };
+  const id = editionId(7);
+  const match = await preview(id, (await draft(id)).edition.editRevision, 970007);
+  const stores = ['Microsoft Store', 'PlayStation', 'Nintendo', 'Google Play', 'App Store'];
+  expect(match.stores).toEqual(stores);
+  await call(link(id), 204, { igdbId: 970007, previewToken: match.previewToken });
+  const detail = await call(item(id));
+  expect(detail.availability).toEqual({
+    platforms: ['PC', 'Mac', 'PlayStation', 'Nintendo', 'Android', 'iOS'], stores,
+  });
+  expect(detail.listings.map(row => row.store.name)).toEqual(stores);
+  expect(detail.listings.every(row => row.store.source === 'IGDB' && row.store.url.startsWith('https://'))).toBe(true);
+  expect(detail.ownerCount).toBe(0);
+  expect(detail.partyPlay ?? null).toBeNull();
+
+  // This older edition has a manually corrected seller but no previous discovery.
+  const second = editionId(8);
+  const url = 'https://apps.microsoft.com/detail/9TEST0000002';
+  await edit(second, (await draft(second)).edition.editRevision, {
+    storefronts: [{ name: 'Microsoft Store', url }], excludedStoreIds: ['googleplay'],
+  });
+  const fresh = await run({ gameId: second });
+  expect(fresh).toMatchObject({ checked: 1, updated: 1, newStores: 3, unmatched: 0, ambiguous: 0, failed: 0 });
+  expect(fresh.changes).toMatchObject([{ gameId: second, added: ['PlayStation', 'Nintendo', 'App Store'] }]);
+  const updated = await call(item(second));
+  expect(updated.availability.stores).toEqual(stores.filter(name => name !== 'Google Play'));
+  expect(updated.listings[0].store).toMatchObject({ name: 'Microsoft Store', source: 'Manual', url });
+  expect(updated.providerDefaults).toBeUndefined();
+  expect(updated.excludedStoreIds).toBeUndefined();
+  expect((await draft(second)).defaults.storefronts).toHaveLength(5);
+  // Leave room beside the editor for the floating Back to Top button.
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  await page.goto('/games/' + second);
+  await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
+  const editor = page.getByRole('region', { name: 'Edit Game Details' });
+  await editor.getByText('Store Links', { exact: true }).click();
+  const links = editor.locator('details').filter({ has: page.getByText('Store Links', { exact: true }) });
+  await expect(links.getByRole('button', { name: /^Edit Link for / })).toHaveCount(3);
+  await expect(links.getByRole('button', { name: 'Restore Google Play' })).toBeVisible();
+  await expect(links.getByRole('button', { name: 'Use IGDB for Microsoft Store' })).toBeVisible();
+  await expect(links.getByLabel('Product Link 1')).toHaveValue(url);
+  await links.screenshot({ path: '/artifacts/availability-overrides.png', animations: 'disabled' });
+  await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(editor).toBeHidden();
+  await page.goto('/admin?section=platforms');
+  const registry = page.getByRole('region', { name: 'Platform and storefront availability' });
+  const refresh = registry.getByRole('button', { name: 'Refresh Platform & Storefront Availability' });
+  const scope = registry.getByLabel('Games to Refresh');
+  await scope.selectOption('missing');
+  const missing = await run({ missingOnly: true }, refresh);
+  expect(missing.checked).toBeGreaterThan(0);
+  expect(missing.ambiguous).toBeGreaterThan(0);
+  expect(missing.changes.some(row => row.gameId === editionId(9) && row.issue.includes('Steam'))).toBe(true);
+  expect((await call(item(editionId(9)))).availability.stores).toEqual([]);
+  // Resolve a real conflict from the report. Choosing one product should
+  // suppress future warnings for this seller without changing the IGDB ID.
+  const conflict = editionId(9);
+  const candidate = await preview(conflict, (await draft(conflict)).edition.editRevision, 970009);
+  expect(candidate).toMatchObject({ stores: [], ambiguousStores: ['Steam'] });
+  await registry.getByText(/^Store Link Report/).click();
+  await registry.locator('a[href="/games/' + conflict + '"]').click();
+  await expect(page).toHaveURL(new RegExp('/games/' + conflict + '$'));
+  await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
+  await editor.getByText('Store Links', { exact: true }).click();
+  const review = editor.getByRole('region', { name: 'Find Missing Links' });
+  await review.getByRole('button', { name: 'Find Missing Links' }).click();
+  const choices = review.getByRole('listitem').filter({ hasText: 'Multiple products' });
+  await expect(choices).toHaveCount(2);
+  await review.screenshot({ path: '/artifacts/availability-review.png', animations: 'disabled' });
+  const selectedUrl = 'https://store.steampowered.com/app/3412';
+  const choice = choices.filter({ hasText: selectedUrl }).getByRole('button');
+  await expect(choice).toHaveAccessibleDescription(selectedUrl);
+  await choice.click();
+  await expect(choices).toHaveCount(0);
+  await expect(editor.getByLabel('Product Link 1')).toHaveValue(selectedUrl);
+  await editor.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(editor).toBeHidden();
+  await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
+  await editor.getByText('Store Links', { exact: true }).click();
+  const recheck = await run({ gameId: conflict }, editor.getByRole('button', { name: 'Refresh This Edition' }));
+  expect(recheck).toMatchObject({ updated: 1, ambiguous: 0, failed: 0 });
+  await expect(editor.getByText('Store Links', { exact: true })).toBeFocused();
+  await expect(editor.getByLabel('Product Link 1')).toHaveValue(selectedUrl);
+  expect((await call(item(conflict))).listings).toMatchObject([
+    { store: { source: 'Manual', name: 'Steam', url: selectedUrl } },
+  ]);
+  await page.goto('/admin?section=platforms');
+  await scope.selectOption('all');
+  const all = await run({}, refresh);
+  expect(all.checked).toBeGreaterThanOrEqual(missing.checked + 2);
+  expect(all.newStores).toBe(0);
+  await expect(registry).toContainText(all.checked + ' checked · ' + all.updated + ' updated');
+  expect((await call(item(second))).listings).toEqual(updated.listings);
+  await edit(second, updated.editRevision, { restoreFields: ['storefronts'] });
+  const restored = await call(item(second));
+  expect(restored.availability).toEqual(detail.availability);
+  expect(restored.listings).toEqual(detail.listings);
+});
+
+test('the native Steam link stays fixed when an admin edits other stores', async ({ page }) => {
+  const { draft } = await admin(page);
+  const id = editionId(6);
+  await page.goto('/games/' + id);
+  await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
+  const editor = page.getByRole('region', { name: 'Edit Game Details' });
+  await editor.getByText('Store Links', { exact: true }).click();
+  await expect(editor).toContainText('uses Steam App 761006');
+  await editor.getByRole('button', { name: 'Add Store Link' }).click();
+  const store = editor.getByLabel('Store 1', { exact: true });
+  await store.fill('Steam');
+  await editor.getByLabel('Product Link 1').fill('https://store.steampowered.com/app/123');
+  await expect(store).toHaveJSProperty('validationMessage', 'Choose another store. Steam is already linked.');
+  await editor.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(editor).toBeVisible();
+  await store.fill('GOG');
+  await expect(store).toHaveJSProperty('validationMessage', '');
+  const url = 'https://www.gog.com/game/fixture';
+  await editor.getByLabel('Product Link 1').fill(url);
+  await editor.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(editor).toBeHidden();
+  expect((await draft(id)).edition).toMatchObject({
+    appid: 761006, storefronts: [{ storeId: 'gog', source: 'Manual', url }],
+  });
 });

@@ -28,10 +28,16 @@ test('catalog benchmark', async ({ page }) => {
       { hideNoPrice: true, includeTotal: false },
       { hideNoPrice: true, includeTotal: true, search: 'Test Game 412' },
       { hideNoPrice: false, includeTotal: true },
+      { includeTotal: true, availableOn: 'PC', availableFrom: 'Steam', ownedOn: 'PC', search: 'Test Game ' },
     ]) {
       const warmup = await get(params);
-      expect(warmup.items).toHaveLength(params.search ? 11 : 48);
-      expect(warmup.total).toBe(!params.includeTotal ? null : params.search ? 11 : (params.hideNoPrice ? 5056 : 5057) - merges);
+      const count = params.availableOn ? 5000 - merges : params.search ? 11 : (params.hideNoPrice ? 5056 : 5057) - merges;
+      expect(warmup.items).toHaveLength(Math.min(count, 48));
+      expect(warmup.total).toBe(params.includeTotal ? count : null);
+      if (params.availableOn) {
+        expect(warmup.items.every(card => card.availability.platforms.includes('PC') &&
+          card.availability.stores.includes('Steam'))).toBe(true);
+      }
       expect(warmup.unfilteredTotal).toBe(params.includeTotal ? 5057 - merges : null);
       const times = [];
       for (let repeat = 0; repeat < 7; repeat++) {

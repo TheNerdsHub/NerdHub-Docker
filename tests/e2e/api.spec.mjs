@@ -2027,6 +2027,10 @@ test.describe('Every registered HTTP endpoint', () => {
       rootId: game.id, edition: { id: game.id }, manualFields: expect.any(Array), defaults: expect.any(Object),
       steamGridDbEnabled: false,
     });
+    const storeSuggestions = '/api/Games/by-id/{id}/store-suggestions';
+    await call('anon', 'GET', storeSuggestions, 401, { path: editionPath });
+    await call('member', 'GET', storeSuggestions, 403, { path: editionPath });
+    await call('admin', 'GET', storeSuggestions, 503, { path: editionPath });
     const grid = '/api/Games/by-id/{id}/steamgriddb';
     for (const suffix of ['', '/search', '/preview']) {
       await call('anon', 'GET', grid + suffix, 401, { path: editionPath });

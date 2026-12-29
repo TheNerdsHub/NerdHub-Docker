@@ -15,6 +15,7 @@ const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 20
 const key = { ...publicKey.export({ format: 'jwk' }), kid: signingKeyId, use: 'sig', alg: 'RS256' };
 const pending = new Map();
 const codes = new Map();
+const avatarTokens = new Map();
 const observations = [];
 
 function json(response, body, status = 200) {
@@ -110,7 +111,7 @@ async function oidc(request, response, url) {
       id_token_signing_alg_values_supported: ['RS256'],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic'],
-      scopes_supported: ['openid', 'profile', 'email'],
+      scopes_supported: ['openid', 'profile', 'email', 'goauthentik.io/api'],
     });
   }
   if (url.pathname === '/jwks.json') return json(response, { keys: [key] });
@@ -132,6 +133,8 @@ async function oidc(request, response, url) {
         <option value="replacement">Replacement</option>
         <option value="broken">Broken</option>
         <option value="inline">Inline file</option>
+        <option value="upload-first">First upload</option>
+        <option value="upload-replacement">Replacement upload</option>
         <option value="insecure">Insecure URL</option>
       </select></label>
       <button name="account" value="member">Sign in as member</button>
@@ -192,10 +195,14 @@ async function oidc(request, response, url) {
     ]);
     const picture = entry.query.get('scope')?.split(' ').includes('profile') ? pictures.get(entry.picture) : undefined;
     const now = Math.floor(Date.now() / 1000);
+    const accessToken = randomUUID();
+    if (entry.query.get('scope')?.split(' ').includes('goauthentik.io/api')) {
+      avatarTokens.set(accessToken, entry.picture);
+    }
     return json(response, {
       token_type: 'Bearer',
       expires_in: 300,
-      access_token: randomUUID(),
+      access_token: accessToken,
       id_token: jwt({
         iss: issuer, aud: clientId, sub: subject(entry.account), iat: now, exp: now + 300,
         ...(entry.account === 'member' ? { steam_id: '76561198000000001' } : {}),
@@ -344,6 +351,14 @@ const server = createServer({
     if (url.hostname === 'api.steampowered.com') return steamLibrary(response, url);
     if (url.hostname === 'store.steampowered.com') return steamStore(response, url);
     if (url.hostname !== 'fixtures') return json(response, { error: 'unknown_fixture_host' }, 404);
+    if (url.pathname === '/api/v3/core/users/me/') {
+      const token = request.headers.authorization?.replace(/^Bearer /, '');
+      if (!avatarTokens.has(token)) return json(response, { error: 'invalid_token' }, 401);
+      const picture = avatarTokens.get(token);
+      avatarTokens.delete(token);
+      const upload = picture === 'upload-first' ? cover : picture === 'upload-replacement' ? tiny : null;
+      return json(response, { user: { avatar: upload ? 'data:image/png;base64,' + upload.toString('base64') : null } });
+    }
     if (url.pathname === '/api/v3/core/users/') return directory(request, response, url);
     if (url.pathname === '/fixture/ember' && request.method === 'POST') {
       emberActive = url.searchParams.get('active') === 'true';

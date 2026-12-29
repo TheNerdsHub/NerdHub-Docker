@@ -128,9 +128,21 @@ async function verify() {
     return;
   }
   if (stage === 'mark-upgrade') {
-    // A saved configuration can predate the collection marker or be interrupted before setting it.
+    // Simulate an installation saved before hardware families, mobile host mappings
+    // and the collection marker. Keep both the active revision and its undo data.
+    const registry = catalog.platforms.findOne({ _id: 'registry' });
+    const legacy = entries => entries.filter(entry => !['ios', 'android'].includes(entry._id)).map(entry => {
+      delete entry.availabilityGroup;
+      delete entry.icon;
+      if (['googleplay', 'appstore'].includes(entry._id)) {
+        entry.domains = [];
+        entry.rules = [];
+      }
+      return entry;
+    });
     const result = catalog.platforms.updateOne({ _id: 'registry', revision: 2, collected: true },
-      { $unset: { collected: '' } });
+      { $unset: { collected: '', availabilityConfigured: '' },
+        $set: { entries: legacy(registry.entries), previous: legacy(registry.previous) } });
     assert.strictEqual(result.modifiedCount, 1);
     return;
   }
@@ -144,6 +156,7 @@ async function verify() {
     assert.strictEqual(reads, stage === 'restart' ? 0 : 1, 'Unexpected number of startup collection scans');
     const saved = catalog.platforms.findOne({ _id: 'registry' });
     assert.strictEqual(saved.collected, true);
+    assert.strictEqual(saved.availabilityConfigured, true);
     const http = await api();
     const started = Date.now();
     const before = await http.admin();
@@ -153,6 +166,14 @@ async function verify() {
     print(stage + ' startup collection scans ' + reads + ', observations ' + observations + ', admin load ' + elapsed + 'ms');
     assert.strictEqual(observations, imported + (stage === 'upgrade' ? 2 : 0));
     source(before, 'GOG.com', size - 1, 'gog');
+    const revision = stage === 'upgrade' ? 3 : 2;
+    const android = before.entries.find(entry => entry.id === 'googleplay');
+    assert.strictEqual(android.availabilityGroup, 'Android');
+    assert.strictEqual(android.icon, 'android');
+    assert.strictEqual(android.group, 'Mobile');
+    assert(android.domains.includes('play.google.com'));
+    assert.strictEqual(before.entries.filter(entry => entry.id === 'android').length, 1);
+    assert.strictEqual(before.entries.filter(entry => entry.id === 'ios').length, 1);
     if (stage === 'migrate') {
       assert.strictEqual(before.revision, 1);
       source(before, 'EGS', 1, 'epic');
@@ -166,9 +187,15 @@ async function verify() {
         assert(!Object.hasOwn(query.command.projection, field), 'Unexpected startup field ' + field);
       }
       await http.save(before.entries.map(entry => entry.id !== 'epic' ? entry :
-        { ...entry, aliases: entry.aliases.filter(alias => alias !== 'EGS') }));
+        { ...entry, aliases: entry.aliases.filter(alias => alias !== 'EGS'), availabilityGroup: null, icon: null }));
     } else {
-      assert.strictEqual(before.revision, 2);
+      assert.strictEqual(before.revision, revision);
+      if (stage === 'upgrade') {
+        assert.strictEqual(before.canUndo, true);
+        const previous = saved.previous.find(entry => entry._id === 'epic');
+        assert(previous.aliases.includes('EGS'));
+        assert.strictEqual(previous.availabilityGroup, 'PC');
+      }
       source(before, 'EGS', stage === 'restart' ? 1 : 2, null);
       await http.scan();
       await http.scan();
@@ -176,8 +203,11 @@ async function verify() {
       assert.strictEqual(catalog.platformObservations.countDocuments(), imported + 2);
     }
     const current = await http.public();
-    assert.strictEqual(current.revision, 2);
-    assert(!current.entries.find(entry => entry.id === 'epic').aliases.includes('EGS'));
+    assert.strictEqual(current.revision, revision);
+    const epic = current.entries.find(entry => entry.id === 'epic');
+    assert(!epic.aliases.includes('EGS'));
+    assert.strictEqual(epic.availabilityGroup, stage === 'upgrade' ? 'PC' : null);
+    assert.strictEqual(epic.icon, stage === 'upgrade' ? 'pc' : null);
   }
   assert.strictEqual(legacyHash(), fixture.hash, 'An existing game, playtime, ownership or profile record changed');
   catalog.platformFixture.updateOne({ _id: run }, { $set: { reads: scanCount() } });

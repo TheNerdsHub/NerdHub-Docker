@@ -9,7 +9,7 @@ cd "$temp"
 export COMPOSE_DISABLE_ENV_FILE=1
 unset APP_IMAGE DISCORD_IMAGE APP_PORT MONGO_IMAGE IMGPROXY_IMAGE
 unset AUTHENTIK_DIRECTORY_TOKEN AUTHENTIK_MEMBER_GROUP_ID AUTHENTIK_SUBJECT_MODE
-unset OIDC_AUTHORITY OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_ADMIN_GROUP OIDC_PROFILE_SETTINGS_URL
+unset OIDC_AUTHORITY OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_ADMIN_GROUP OIDC_PROFILE_SETTINGS_URL OIDC_IMPORT_AUTHENTIK_AVATAR
 printf 'APP_IMAGE=ghcr.io/thenerdshub/nerdhub-app@sha256:%064d\nDISCORD_IMAGE=ghcr.io/thenerdshub/nerdhub-discord@sha256:%064d\n' 1 2 > release.env
 mkdir defaults
 cp setup.sh docker-compose.yml defaults/
@@ -73,7 +73,10 @@ mkdir oidc
 cp setup.sh docker-compose.yml oidc/
 ( cd oidc && printf 'n\nplaceholder-token\n\ny\nhttps://auth.example.org/\napp\nplaceholder-secret\n\nadmins\nhttps://auth.example.org/if/user/#/settings\n\n\n\n\n' | ./setup.sh ) >>output 2>&1
 grep -Fxq 'OIDC_PROFILE_SETTINGS_URL="https://auth.example.org/if/user/#/settings"' oidc/.env
+if grep -q '^OIDC_IMPORT_AUTHENTIK_AVATAR=' oidc/.env; then exit 1; fi
 ( cd oidc && docker compose --env-file .env config | grep -Fq 'Auth__ProfileSettingsUrl: https://auth.example.org/if/user/#/settings' )
+( cd oidc && docker compose --env-file .env config | grep -Fx '      Auth__ImportAuthentikAvatar: "true"' )
+( cd oidc && OIDC_IMPORT_AUTHENTIK_AVATAR=false docker compose --env-file .env config | grep -Fx '      Auth__ImportAuthentikAvatar: "false"' )
 for key in AUTHENTIK_DIRECTORY_TOKEN AUTHENTIK_MEMBER_GROUP_ID AUTHENTIK_SUBJECT_MODE; do
     grep -Fxq "$key=" stack.env
     grep -Fxq "$key=\"\"" defaults/.env

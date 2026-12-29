@@ -50,11 +50,12 @@ Compose with `--env-file`.
 | `OIDC_ADMIN_SUBJECT` | OIDC subject allowed to administer NerdHub. Optional. |
 | `OIDC_ADMIN_GROUP` | Exact group name allowed to administer NerdHub. For authentik, use `nerdhub-admins` and include the `groups` claim in the ID token. Optional. |
 | `OIDC_PROFILE_SETTINGS_URL` | Optional HTTPS page for **Change Picture** on signed-in profiles. For authentik, use the user settings URL, e.g. `"https://auth.example.org/if/user/#/settings"`. Leave blank to hide the link. |
+| `OIDC_IMPORT_AUTHENTIK_AVATAR` | Defaults to `true`. Enable the `goauthentik.io/api` scope on the Authentik provider to import profile uploads at sign-in. Set to `false` to disable import or use a different OIDC provider. |
 | `AUTHENTIK_DIRECTORY_TOKEN` | Optional read-only Authentik service account API token for [linking members before their first sign-in](#authentik-member-list). Only the app receives it. |
 | `AUTHENTIK_MEMBER_GROUP_ID` | UUID of the Authentik group whose active direct members should appear in **Link Profiles**. Required with the directory token. |
 | `AUTHENTIK_SUBJECT_MODE` | Match the NerdHub OIDC provider’s subject mode. Blank uses `hashed_user_id`. Also supports `user_id` and `user_uuid`. |
 | `APP_TRUSTED_PROXY` | Address of the reverse proxy whose forwarded headers the app trusts. Optional. |
-| `COMMUNITY_CALENDAR_URL`, `COMMUNITY_FILE_SHARE_URL`, `COMMUNITY_KNOWLEDGE_BASE_URL`, `COMMUNITY_BRACKET_MAKER_URL` | Optional home-page links. |
+| `COMMUNITY_CALENDAR_URL`, `COMMUNITY_FILE_SHARE_URL`, `COMMUNITY_KNOWLEDGE_BASE_URL` | Optional home-page links. |
 
 ### Image conversion
 
@@ -108,7 +109,7 @@ Use **Admin → Accounts** to link Steam and Discord IDs for shared games.
 For members who only log quotes, enter a username and Discord ID and leave
 Steam ID blank. The bot's API token is independent of OIDC.
 
-Profile images come from an HTTPS `picture` URL in the ID token. For [authentik setup and validation](https://github.com/TheNerdsHub/NerdHub-Backend/blob/main/docs/avatars.md), configure that URL separately from the user settings page. Inline file data is not an image URL. Users should sign out of NerdHub and back in after changing an avatar.
+NerdHub uses an HTTPS `picture` claim or can import uploads directly from Authentik at sign-in. Users should sign out of NerdHub and back in after changing an avatar. See the [Authentik avatar setup](https://github.com/TheNerdsHub/NerdHub-Backend/blob/main/docs/avatars.md).
 
 To require sign-in, set `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET`
 together. A partial configuration stops startup. With OIDC enabled, everyone can
@@ -129,9 +130,11 @@ Use **Admin → Accounts → Link Profiles**. To include people before their fir
 sign-in, configure the optional Authentik directory.
 
 1. Create a dedicated [Authentik service account and API token](https://docs.goauthentik.io/users-sources/user/account-types/service-accounts/#create-an-api-token).
-   Use the **API Token** intent. Assign a [role](https://docs.goauthentik.io/users-sources/access-control/permissions)
-   with **Can view user** on the users to include. Extend those object permissions
-   as new people join. No administrative role or write permission is needed.
+   Choose the service account in **User** and **API Token** in **Intent**. The token
+   identifies the account. Assign it a [role](https://docs.goauthentik.io/users-sources/access-control/permissions)
+   with **Can view user** on the intended people. An existing global grant covers
+   all users. If using narrower object permissions, extend those as new people join.
+   No administrative role or write permission is needed.
    The app calls `/api/v3/core/users/` on the HTTPS origin of `OIDC_AUTHORITY`.
 2. In the deployment’s private `.env`, set `AUTHENTIK_DIRECTORY_TOKEN` to that API token.
    Keep `OIDC_CLIENT_SECRET` separate. Set `AUTHENTIK_MEMBER_GROUP_ID` to the member
@@ -145,6 +148,21 @@ sign-in, configure the optional Authentik directory.
    and check the selected accounts before saving. The directory lists active
    people who belong directly to the selected group. Membership through a
    nested group alone does not qualify.
+
+#### Check a missing Authentik member
+
+[Only my account appears](https://github.com/TheNerdsHub/NerdHub-Docker/wiki/Link-member-accounts#only-my-account-appears) covers the common causes. If the reader already has access to several active direct members, use the [read-only check](maintenance/check-authentik.py) from the Compose directory on the deployment host. It needs Python 3 and access to Docker. The app can stay running.
+
+```sh
+python3 -I maintenance/check-authentik.py
+```
+
+Optionally append `--reader` followed by the expected service account username and `--group-id` followed by the UUID copied from the intended member group in Authentik. Never pass the token as an argument. The check compares the running app with the effective Compose settings, then queries the same HTTPS authority from the host. It reports only counts, match results and diagnostic messages. Host DNS and certificate trust can differ from the container’s.
+
+- **Settings differ** — Check shell and Compose overrides. After updating the private `.env`, recreate the app with `docker compose up -d --no-deps --force-recreate app`.
+- **Only the group-only query finds more active direct members** — Check the Authentik version and whether a proxy combines or drops repeated `type` parameters.
+- **Both queries find at most one active direct member** — Verify the group UUID and the reader’s effective permissions. After correcting membership or a grant, choose **Refresh** in **Link Profiles**.
+- **Both queries find several active direct members** — Check which deployment serves the browser. Compare the list after **Refresh**. A reserved account locks the selector to the current owner.
 
 ## Local Build
 
@@ -206,6 +224,12 @@ for channel-level setup.
 For IGDB metadata matching in the admin console, set `IGDB_CLIENT_ID` and
 `IGDB_CLIENT_SECRET` in your Compose environment using
 [Twitch application credentials](https://api-docs.igdb.com/#getting-started).
+Existing installations can reuse these credentials. Back up the registry before upgrading
+and update app replicas together. The first start adds platform icon and grouping defaults
+to recognized entries. To refresh older editions, open **Admin → Platforms & Stores**,
+select **All IGDB matches** and choose **Refresh Platform & Storefront Availability**.
+This preserves manual links and hidden sellers. The [administration guide](https://github.com/TheNerdsHub/NerdHub-Docker/wiki/Platforms-and-stores)
+covers scheduling and review.
 
 ## Steam Store Prices
 

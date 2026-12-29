@@ -141,6 +141,54 @@ test('platform registry edits change an existing card, picker and private profil
     await button('Confirm Save').click();
     await expect(page.getByText('Platforms and stores saved.')).toBeVisible();
     expect((await read()).entries.find(entry => entry.id === 'test-retro')).toMatchObject({ showOnProfile: true, hidden: false });
+
+    await button('Edit Retrofitted Console').click();
+    await field('Availability Group').fill('Arcade');
+    const icon = page.getByRole('combobox', { name: 'Platform Icon', exact: true });
+    await icon.selectOption('arcade');
+    await expect(page.getByRole('group', { name: 'Platform Availability' }).locator('svg[data-icon="arcade"]')).toBeVisible();
+    await previewAndSave();
+    await page.goto('/games?q=' + encodeURIComponent(title));
+    const card = page.locator('.game-card').filter({ hasText: title });
+    await expect(card).toContainText('Arcade');
+    await expect(card.locator('svg[data-icon="arcade"]')).toBeVisible();
+
+    await page.goto(admin);
+    await button('Edit Retrofitted Console').click();
+    await field('Availability Group').fill('PC');
+    await expect(icon).toHaveValue('pc');
+    await icon.selectOption('windows');
+    await button('Preview Changes').click();
+    await expect(page.getByRole('region', { name: 'Preview Changes' })).toContainText('the PC icon');
+    await button('Confirm Save').click();
+    await expect(page.getByText('Platforms and stores saved.')).toBeVisible();
+    const updated = await read();
+    expect(updated.entries.find(entry => entry.id === 'test-retro')).toMatchObject({ availabilityGroup: 'PC', icon: 'windows' });
+    expect(updated.entries.find(entry => entry.id === 'steam')).toMatchObject({
+      group: original.entries.find(entry => entry.id === 'steam').group, icon: 'windows',
+    });
+    await page.goto('/games/' + id);
+    await expect(page.locator('.detail-hero svg[data-icon="windows"]')).toBeVisible();
+
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.setViewportSize({ width: 1190, height: 850 });
+    await page.goto(admin);
+    await button('Edit Retrofitted Console').click();
+    await field('Availability Group').fill('Desktop');
+    const moveAll = page.getByRole('checkbox', { name: /^Move all \d+ entries from PC to Desktop$/ });
+    await expect(moveAll).not.toBeChecked();
+    await moveAll.check();
+    await moveAll.blur();
+    await page.getByRole('group', { name: 'Platform Availability' })
+      .screenshot({ path: '/artifacts/platform-availability.png', animations: 'disabled' });
+    await button('Preview Changes').click();
+    await expect(page.getByRole('region', { name: 'Preview Changes' })).toContainText('entries from PC to Desktop');
+    await button('Confirm Save').click();
+    await expect(page.getByText('Platforms and stores saved.')).toBeVisible();
+    const moved = await read();
+    for (const entry of updated.entries.filter(item => item.availabilityGroup === 'PC' && !item.retired)) {
+      expect(moved.entries.find(item => item.id === entry.id)).toMatchObject({ availabilityGroup: 'Desktop', icon: 'windows' });
+    }
   } finally {
     expect((await page.request.delete('/api/Games/by-id/' + id, { headers })).status()).toBe(204);
     const current = await read();
@@ -183,7 +231,7 @@ test('platform registry separates scanning labels from importing ownership and k
       expect(details).toMatchObject({ totalPlaytimeMinutes: 120, ownerCount: 1 });
       await page.goto('/games?q=' + encodeURIComponent(title));
       const card = page.locator('.game-card').filter({ hasText: title });
-      const label = index === 3 ? 'Xbox One' : 'PC';
+      const label = index === 3 ? 'Xbox' : 'PC';
       await expect(card.getByText(label, { exact: true })).toBeVisible();
       await expect(card).not.toContainText('PC (Windows)');
       await card.getByRole('link').first().click();
