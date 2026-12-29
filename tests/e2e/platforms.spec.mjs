@@ -162,7 +162,7 @@ test('platform registry separates scanning labels from importing ownership and k
     titles[0] + ',Xbox,test-pc-source,PC (Windows),7200',
     titles[1] + ',GOG,test-pc-source,PC (Windows),7200',
     titles[2] + ',Epic,test-pc-source,PC (Windows),7200',
-    titles[3] + ',Xbox,test-console-source,Xbox One,7200',
+    titles[3] + ',Xbox,test-console-source,Microsoft Xbox One,7200',
     titles[4] + ',New Source,test-other-source,PC (Windows),7200',
   ].join('\n')) };
   const search = async title => (await (await page.request.get('/api/catalog', { params: { search: title, hideNoPrice: false } })).json()).items;
