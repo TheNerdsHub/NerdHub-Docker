@@ -436,6 +436,7 @@ test('admin can publish a reported mod-only game with a host and verify it in Ga
 
 test('light theme, rotation and a 1280 desktop at 200 percent scale keep controls reachable', async ({ browser }) => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, ignoreHTTPSErrors: true });
+  await page.emulateMedia({ colorScheme: "dark" });
   await restrictNetwork(page.context());
   const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
   const response = await page.request.post('/api/brackets', { headers, data: {
@@ -611,3 +612,47 @@ test('price alerts stay paused when the store region changes until the member co
   await expect(page.getByRole('button', { name: 'Save Preferences' })).toBeEnabled();
   await expect(page.getByLabel('Send alerts to my NerdHub inbox')).not.toBeChecked();
 });
+
+for (const [width, height] of [[375, 667], [390, 844]]) {
+  for (const member of [false, true]) {
+    test(`Party Play fits the scrolling sheet at ${width} with member=${member}`, async ({ browser }) => {
+      const page = await browser.newPage({ viewport: { width, height }, hasTouch: true, ignoreHTTPSErrors: true });
+      try {
+        await restrictNetwork(page.context());
+        if (member) await signIn(page, 'member');
+        await page.goto('/games?page=1');
+        await page.getByRole('button', { name: 'Filters and Sort' }).tap();
+        const sheet = page.getByRole('dialog');
+        const group = sheet.getByRole('group', { name: 'Party Play' });
+        const tags = sheet.getByRole('button', { name: 'All Tags' });
+        await expect(tags).toBeAttached();
+        expect(await group.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+        const box = await group.boundingBox();
+        expect((await tags.boundingBox()).y).toBeGreaterThanOrEqual(box.y + box.height);
+        const number = group.getByLabel('Number of Players');
+        await number.tap();
+        await number.fill('3');
+        await number.press('Tab');
+        for (const name of ['Connection Type', 'Play Mode']) {
+          const select = group.getByLabel(name);
+          await select.focus();
+          await select.press('ArrowDown');
+          await expect(select).toBeInViewport();
+        }
+        for (const name of ['Single Copy', 'Crossplay']) {
+          const check = group.getByLabel(name);
+          await check.tap();
+          await expect(check).toBeChecked();
+          await expect(check).toBeInViewport();
+        }
+        await tags.tap();
+        await expect(sheet.getByRole('menu')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(sheet.getByRole('button', { name: 'All Owners' })).toHaveCount(member ? 1 : 0);
+        await sheet.getByRole('button', { name: 'Clear Filters' }).tap();
+        await expect(number).toHaveValue('');
+        await expect(sheet.getByRole('button', { name: 'Close' })).toBeInViewport();
+      } finally { await page.close(); }
+    });
+  }
+}

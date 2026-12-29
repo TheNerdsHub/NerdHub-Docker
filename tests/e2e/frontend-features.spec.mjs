@@ -214,6 +214,7 @@ test('Steam review pre-fills the title and links only the confirmed match', asyn
 });
 
 test('mobile navigation opens the filter sheet, restores filters, and toggles theme', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   const openNav = page.getByRole('button', { name: 'Open Navigation' });

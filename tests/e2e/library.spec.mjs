@@ -59,6 +59,7 @@ test('dropdowns support keyboard, direct links, member access and mobile navigat
 });
 
 test('the theme switch and scrollbars follow the saved theme and motion preference', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/games');
   const theme = page.getByRole('button', { name: /Use (Dark|Light) Theme/ });
   const orb = theme.locator('.orb');
