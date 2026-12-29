@@ -15,7 +15,7 @@ collection.insertMany(Array.from({ length: 21 }, (_, i) => {
   if (i === 4) {
     // Binary-only legacy upload. No URL or manualFields marker.
     delete game.headerImage;
-    game.manualCover = BinData(0, 'AQID');
+    game.manualCover = BinData(0, 'UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA');
   }
   if (i === 5) game.manualFields = ['headerImage'];
   if (i === 6) {
