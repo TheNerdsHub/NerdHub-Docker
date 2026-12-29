@@ -40,7 +40,7 @@ mongosh --quiet --port 27118 --eval '
     assert.deepStrictEqual(profile.revision.toString(), "3");
     assert.deepStrictEqual(EJSON.stringify(profile.platforms), EJSON.stringify({ steam: { username: "Example" }, discord: { username: "Private" },
         "legacy-platform": { url: "https://example.test" } }));
-    for (const name of ["memberConnections", "UserMappings"]) {
+    for (const name of ["memberConnections", "UserMappings", "priceWatches"]) {
         const rows=database=>EJSON.stringify(database.getCollection(name).find({}).sort({ _id: 1 }).toArray(), { relaxed: false });
         assert.deepStrictEqual(rows(source), rows(target));
     }

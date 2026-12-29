@@ -21,5 +21,11 @@
   assert.deepStrictEqual(db.getSiblingDB('NH-Quotes').quotes.countDocuments({ archived: true }), 1);
   assert(games.games.findOne({ appid: 200 }).manualCover.length() > 32);
   assert(games.games.getIndexes().some(index => index.unique && index.key.appid === 1));
+  const watches = games.priceWatches;
+  assert(watches.getIndexes().some(index => index.sparse && index.key['discord.dueAt'] === 1));
+  assert(watches.getIndexes().some(index => index.unique && index.sparse && index.key['discord.digest.token'] === 1));
+  const delivery = watches.findOne({ 'discord.digest.token': '0'.repeat(32) });
+  assert(delivery.settings.discordDm && delivery.discord.digest.nonce === '1'.repeat(24));
+  assert.deepStrictEqual(watches.countDocuments({ discord: { $exists: false } }), 2);
   print('Verified restored documents for ' + verified.join(', '));
 }

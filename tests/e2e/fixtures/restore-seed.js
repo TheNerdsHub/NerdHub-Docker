@@ -16,12 +16,25 @@
   const ownershipKeys = ['steam:76561198000000001', 'discord:100000000000000001'];
   const verifiedAt = new Date();
   catalog.memberConnections.insertOne({ _id: 'member', login: 'Example', revision: NumberLong('2'), ownershipKeys,
-    links: [{ provider: 'steam', accountId: '76561198000000001', requestedAt: verifiedAt, verifiedAt, group: ownershipKeys }],
+    links: [{ provider: 'steam', accountId: '76561198000000001', requestedAt: verifiedAt, verifiedAt, group: ownershipKeys },
+      { provider: 'discord', accountId: '100000000000000001', requestedAt: verifiedAt, verifiedAt, group: ownershipKeys }],
     history: [{ action: 'approve', actorId: 'admin', actorLogin: 'Reviewer', at: verifiedAt, group: ownershipKeys,
       provider: 'steam', accountId: '76561198000000001' }] });
   catalog.memberConnections.createIndex({ ownershipKeys: 1 }, { name: 'unique_verified_owner', unique: true, sparse: true });
-  catalog.priceWatches.insertOne({ _id: 'member', settings: { country: 'us', currency: 'USD',
-    enabled: false, targets: [{ appId: 200, amount: 1500 }] }, inbox: [] });
+  const alert = { appId: 200, name: 'Fixture Alpha', country: 'us', currency: 'USD', store: 'Steam',
+    amount: NumberDecimal('1200'), observedAt: verifiedAt, createdAt: verifiedAt };
+  catalog.priceWatches.insertMany([
+    { _id: 'member', settings: { country: 'us', currency: 'USD', timeZoneId: 'UTC', revision: NumberLong('2'),
+      enabled: true, discordDm: true, targets: [{ appId: 200, amount: 1500 }] },
+      inbox: [alert], lastDeals: [alert], version: NumberLong('4'),
+      discord: { accountId: '100000000000000001', verifiedAt, dueAt: new Date(verifiedAt.getTime() + 90000),
+        pending: [], digest: { token: '0'.repeat(32), nonce: '1'.repeat(24), attempts: 1, alerts: [alert] } } },
+    ...['paused', 'unlinked'].map(_id => ({ _id, settings: { country: 'us', currency: 'USD',
+      enabled: false, targets: [{ appId: 200, amount: 1500 }] }, inbox: [] })),
+  ]);
+  catalog.priceWatches.createIndex({ 'discord.dueAt': 1 }, { name: 'discord_alerts_due', sparse: true });
+  catalog.priceWatches.createIndex({ 'discord.digest.token': 1 },
+    { name: 'discord_alert_receipt', unique: true, sparse: true });
   catalog.libraryReviews.insertOne({ _id: 'steam:sample', source: 'Steam', missing: [{ appId: 201 }] });
   catalog.updateJobs.insertOne({ _id: 'completed', phase: 'Completed', attemptId: 'sample' });
   catalog.partySuggestions.insertOne({ _id: 'review', gameId: target, summary: 'Two-player mod' });
