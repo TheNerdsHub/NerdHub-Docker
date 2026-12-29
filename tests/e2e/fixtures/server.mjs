@@ -106,6 +106,7 @@ async function oidc(request, response, url) {
         <option value="insecure">Insecure URL</option>
       </select></label>
       <button name="account" value="member">Sign in as member</button>
+      <button name="account" value="guest">Sign in as guest</button>
       <button name="account" value="admin">Sign in as admin</button>
       </form></main>`);
   }
@@ -115,7 +116,7 @@ async function oidc(request, response, url) {
     const query = pending.get(input.get('id'));
     pending.delete(input.get('id'));
     const account = input.get('account');
-    if (!query || !['member', 'admin'].includes(account)) return json(response, { error: 'invalid_request' }, 400);
+    if (!query || !['member', 'admin', 'guest'].includes(account)) return json(response, { error: 'invalid_request' }, 400);
     const code = randomUUID();
     codes.set(code, { account, query, picture: input.get('picture') });
     const state = query.get('state');
