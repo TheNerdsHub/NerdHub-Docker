@@ -1616,6 +1616,9 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('member', 'GET', metadata + '/artwork', 403);
     await call('admin', 'GET', metadata + '/artwork', 503);
     await call('admin', 'GET', metadata + '/igdb', 503, { params: { title: 'Fixture game' } });
+    await call('admin', 'POST', metadata + '/by-id/{id}/igdb-preview', 503, {
+      path: { id: game.id }, body: { igdbId: 42, expectedRevision: game.editRevision, expectedRootId: game.id },
+    });
     await call('admin', 'POST', metadata + '/by-id/{id}/igdb', 503, {
       path: { id: game.id }, body: { igdbId: 42 },
     });
