@@ -130,6 +130,13 @@ test('wide desktop pages align their header and content at both edges', async ({
   for (const [name, path] of [['home', '/'], ['game-night', '/game-night'], ['wishlists', '/wishlists'], ['brackets', '/brackets']]) {
     await page.goto(path);
     await expect(page.locator('main h1')).toBeVisible();
+    if (name === 'home') {
+      // The shell is prerendered. Both panels change the height and can
+      // introduce a scrollbar after WebKit has measured the media width.
+      await expect(page.locator('.featured .game-card').first()).toBeVisible();
+      await expect(page.locator('.daily blockquote')).toBeVisible();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    }
     await check(page, name, 1920, 1080);
     await check(page, name, 2560, 1440);
   }
