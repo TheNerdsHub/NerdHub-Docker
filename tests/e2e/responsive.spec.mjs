@@ -384,10 +384,10 @@ test('admin can publish a reported mod-only game with a host and verify it in Ga
     await expect(page.getByText('Required Systems')).toHaveCount(0);
     await expect(page.getByLabel('Include Unverified Crossplay')).not.toBeChecked();
     await page.getByLabel('Party Play Status').selectOption('unverified');
-    await page.getByLabel('Mods', { exact: true }).selectOption('only');
+    await page.getByRole('combobox', { name: 'Mods', exact: true }).selectOption('only');
     await expect(page.getByLabel('Party Play Status')).toBeDisabled();
     await expect(page.getByLabel('Party Play Status')).toHaveValue('confirmed');
-    await page.getByLabel('Mods', { exact: true }).selectOption('include');
+    await page.getByRole('combobox', { name: 'Mods', exact: true }).selectOption('include');
     await expect(page.getByLabel('Party Play Status')).toHaveValue('unverified');
     await page.getByRole('button', { name: 'Find Games' }).click();
     await expect(page.getByRole('article').filter({ hasText: name })).toContainText('Check multiplayer and group size');
