@@ -1,0 +1,67 @@
+import { expect, test } from '@playwright/test';
+import { restrictNetwork, signIn } from './support.mjs';
+
+test.beforeEach(async ({ context }) => restrictNetwork(context));
+
+test('an older catalog offer appears on sale in Wishlists without qualifying for alerts', async ({ page }) => {
+  await signIn(page, 'member');
+  const data = await (await page.request.get('/api/wishlist-deals?search=Alpine&sales=true')).json();
+  expect(data.total).toBe(1);
+  const current = data.items[0].offers.find(row => row.offer.store === 'GOG');
+  const catalog = await (await page.request.get('/api/Games/201')).json();
+  expect(current.offer).toEqual(catalog.bestOffer);
+  expect(current.fresh).toBe(false);
+  await page.goto('/wishlists');
+  await page.getByRole('button', { name: 'Deals & Overlap' }).click();
+  await page.getByLabel('On Sale or Free').check();
+  const card = page.getByRole('article').filter({ hasText: 'Fixture Alpine' });
+  await expect(card).toContainText('$9.99');
+  await expect(card).toContainText('Oldest list sync');
+  await expect(card).toContainText('Observed');
+  await expect(card).not.toContainText('Older price');
+});
+
+test('a target at capacity supports cancel, validation, conflicts and edits without resetting delivery', async ({ page }) => {
+  const headers = { 'X-CSRF-TOKEN': await signIn(page, 'member') };
+  const path = '/api/wishlist-deals/alerts';
+  const settings = async () => (await (await page.request.get(path)).json()).settings;
+  const original = await settings();
+  const targets = [{ appId: 200, name: 'Fixture Alpha', amount: 1234 },
+    ...Array.from({ length: 49 }, (_, i) => ({ appId: 10000 + i, name: '星'.repeat(190), amount: 999 }))];
+  const put = async data => expect((await page.request.put(path, { headers, data })).status()).toBe(200);
+  try {
+    await put({ ...original, enabled: false, quietFrom: 120, quietUntil: 600, targets });
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto('/wishlists');
+    const alerts = page.getByRole('button', { name: 'Price Alerts' });
+    await alerts.click();
+    const edit = page.getByRole('button', { name: 'Edit Target for Fixture Alpha' });
+    const price = page.getByLabel('Target Price (USD)');
+    const save = page.getByRole('button', { name: 'Save Target' });
+    await edit.click();
+    await price.fill('-1');
+    await save.click();
+    expect(await price.evaluate(el => el.validity.valid)).toBe(false);
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await edit.click();
+    await expect(price).toHaveValue('12.34');
+    await put(await settings());
+    await price.fill('7.75');
+    await save.click();
+    await expect(page.getByRole('alert')).toContainText('changed');
+    await page.getByRole('button', { name: 'Reload Alerts' }).click();
+    await edit.click();
+    await price.fill('7.75');
+    await save.click();
+    await expect(edit).toBeVisible();
+    expect(await settings()).toMatchObject({ quietFrom: 120, quietUntil: 600, enabled: false,
+      targets: [{ ...targets[0], amount: 775 }, ...targets.slice(1)] });
+    await page.reload();
+    await page.getByRole('button', { name: 'Deals & Overlap' }).click();
+    await expect(page.getByRole('button', { name: /Edit Target.*7\.75/ })).toBeVisible();
+    await alerts.click();
+    await expect(page.locator('.target').filter({ hasText: 'Fixture Alpha' })).toContainText('$7.75');
+  } finally {
+    await put({ ...original, revision: (await settings()).revision });
+  }
+});
