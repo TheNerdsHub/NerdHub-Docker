@@ -73,7 +73,7 @@ test('Back and Cancel restore the bracket creation trigger on mobile', async ({ 
   await signIn(page, 'admin');
   await page.setViewportSize({ width: 375, height: 667 });
   await page.goto('/brackets');
-  for (const name of ['New Bracket', 'New Template', /64 Entrants.*Use Template/]) {
+  for (const name of ['New Bracket', 'New Template', /College Basketball.*Use Template/]) {
     const trigger = page.getByRole('button', { name }).first();
     await trigger.focus();
     const y = await page.evaluate(() => scrollY);
