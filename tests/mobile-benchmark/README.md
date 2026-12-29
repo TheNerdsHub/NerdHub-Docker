@@ -19,6 +19,8 @@ The default is nine measured rounds. Set `BENCH_RUNS=1` for a smoke run or
 The runner uses Chromium with an emulated Pixel 7, touch input, 4× CPU throttling,
 100 ms network latency, 1.6 Mbps download, and 750 kbps upload. The app gets one
 untimed warm-up. Each catalog journey and direct link starts in a fresh browser context.
+The warm-up verifies guest counts, redaction and a 401 from the owner directory.
+Both measured journeys reject requests for member-only owner and player data.
 
 The initial card (App 3000) and search target (App 3084) use fixed fixture IDs so
 owner-count ties resolve consistently across runs. The measured journey opens

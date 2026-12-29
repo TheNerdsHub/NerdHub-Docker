@@ -49,7 +49,13 @@ async function backendData() {
   assert.equal(target?.appid, 3084, 'Search result order changed');
   const detail = await json(`${site}/api/Games/${target.appid}`);
   assert.equal(detail.name, target.name);
-  await json(`${site}/api/catalog/owners`);
+  for (const game of [first, target, detail]) {
+    assert.equal(game.ownerCount, 2, 'Guest cards and details must retain aggregate counts');
+    assert.doesNotMatch(JSON.stringify(game), /ownedBy|manualOwner|ownerLinks|ownerPlatforms|playtimeByUser|76561198/i);
+  }
+  const directory = await fetch(`${site}/api/catalog/owners`, { signal: AbortSignal.timeout(10_000) });
+  assert.equal(directory.status, 401, 'Owner directory requires membership');
+  await directory.body?.cancel();
   await json(`${site}/api/catalog/filters`);
   return {
     first: { appid: first.appid, name: first.name },
@@ -80,6 +86,14 @@ async function mobileContext(browser) {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(18_000);
+  const privateRequests = [];
+  page.on('request', request => {
+    const { pathname, searchParams } = new URL(request.url());
+    if (/^\/api\/(catalog\/owners|party\/|.*achievement-progress)/i.test(pathname) ||
+        (pathname === '/api/catalog' && (searchParams.has('owners') || searchParams.has('owner')))) {
+      privateRequests.push(pathname);
+    }
+  });
   const cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: profile.cpu });
   await cdp.send('Network.enable');
@@ -87,7 +101,7 @@ async function mobileContext(browser) {
     offline: false, latency: profile.latencyMs, downloadThroughput: profile.downloadKbps * 1000 / 8,
     uploadThroughput: profile.uploadKbps * 1000 / 8, connectionType: 'cellular4g',
   });
-  return { context, page };
+  return { context, page, privateRequests };
 }
 
 async function awaitCards(page, appIds) {
@@ -140,7 +154,7 @@ async function detailHeading(page, target) {
 }
 
 async function catalogFlow(browser, facts, takeScreenshot) {
-  const { context, page } = await mobileContext(browser);
+  const { context, page, privateRequests } = await mobileContext(browser);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   try {
@@ -197,6 +211,7 @@ async function catalogFlow(browser, facts, takeScreenshot) {
       assert.equal(await (await visibleSearch(page)).inputValue(), search, 'Back to catalog restores the search');
     }
     assert.deepEqual(errors, [], 'Unexpected catalog journey browser errors');
+    assert.deepEqual(privateRequests, [], 'Guest journey requested member data');
     return {
       catalogMs, catalogCoverMs, filterMs, detailMs: detailPaint - press, backMs: backPaint - pop, backRestoredMs,
       scrollBefore, scrollAfter, scrollRestored, cold,
@@ -207,7 +222,7 @@ async function catalogFlow(browser, facts, takeScreenshot) {
 }
 
 async function coldDetail(browser, facts, takeScreenshot) {
-  const { context, page } = await mobileContext(browser);
+  const { context, page, privateRequests } = await mobileContext(browser);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   try {
@@ -219,6 +234,7 @@ async function coldDetail(browser, facts, takeScreenshot) {
     const deepLink = await captures(page);
     if (takeScreenshot) await page.screenshot({ path: `${artifactDir}/sveltekit-detail.png` });
     assert.deepEqual(errors, [], 'Unexpected direct detail browser errors');
+    assert.deepEqual(privateRequests, [], 'Guest detail requested member data');
     return { deepLinkMs, deepLinkCoverMs, deepLink };
   } finally {
     await context.close();
