@@ -80,19 +80,34 @@ test.describe('Every registered HTTP endpoint', () => {
   });
 
   test('application metadata, Development docs, static assets, and OIDC policies', async () => {
-    expect(await get('anon', '/api/info')).toMatchObject({ service: 'NerdHub API', version: appVersion });
+    const common = {
+      games: '/api/catalog', quotes: '/api/Quotes/page',
+      health: '/api/Version/health', readiness: '/api/Version/ready',
+    };
+    const development = await get('anon', '/api/info');
+    expect(development).toMatchObject({ service: 'NerdHub API', version: appVersion });
+    expect(development.endpoints).toEqual({ ...common, openapi: '/openapi/v1.json', reference: '/scalar' });
+    expect((await get('production', '/api/info')).endpoints).toEqual(common);
+    for (const actor of ['anon', 'production']) {
+      const health = await call(actor, 'GET', common.health, 200);
+      expect(health.headers()['content-type']).toMatch(/^application\/json\b/);
+      expect(await health.json()).toMatchObject({ status: 'Healthy' });
+      expect(await get(actor, common.readiness)).toMatchObject({ status: 'Ready' });
+      await get(actor, common.games);
+      await get(actor === 'anon' ? 'member' : actor, common.quotes);
+    }
+    const otherOrigin = await call('anon', 'GET', common.health, 200, { headers: { Origin: 'http://localhost:3000' } });
+    expect(otherOrigin.headers()['access-control-allow-origin']).toBeUndefined();
     const version = await get('anon', '/api/Version');
     expect(version).toMatchObject({ appVersion, latestBackendGitTag: null });
     expect(await get('anon', '/api/Version/releases')).toEqual({
       app: { deployedVersion: appVersion, latestVersion: appVersion },
       discord: { deployedVersion: 'v2024.01.01.000000', latestVersion: 'v2024.02.01.000000' },
     });
-    expect(await get('anon', '/api/Version/health')).toMatchObject({ status: 'Healthy' });
-    expect(await get('anon', '/api/Version/ready')).toMatchObject({ status: 'Ready' });
-
-    spec = await get('anon', '/openapi/v1.json');
+    spec = await get('anon', development.endpoints.openapi);
+    await writeFile('/artifacts/openapi.json', JSON.stringify(spec, null, 2));
     expect(spec.info.title).toBe('NerdHub API');
-    expect(await (await call('anon', 'GET', '/scalar', 200, { redirects: 5 })).text()).toMatch(/scalar/i);
+    expect(await (await call('anon', 'GET', development.endpoints.reference, 200, { redirects: 5 })).text()).toMatch(/scalar/i);
     await call('production', 'GET', '/openapi/v1.json', 404);
     await call('production', 'GET', '/scalar', 404);
     const standalone = await call('production', 'GET', '/', 302);
@@ -128,7 +143,6 @@ test.describe('Every registered HTTP endpoint', () => {
     const open = await get('production', '/api/session');
     expect(open).toMatchObject({ loginEnabled: false, user: null, csrfToken: expect.any(String) });
     actors.production.token = open.csrfToken;
-    await get('production', '/api/Quotes/page');
     await get('production', '/api/Games/get-all-usernames');
     const body = { steamId: '76561198000000019', username: 'New fixture player' };
     await call('production', 'POST', '/api/Games/add-or-update-user-mapping', 400, { body, csrf: false });
@@ -156,7 +170,7 @@ test.describe('Every registered HTTP endpoint', () => {
     expect(await get('production', submit)).toMatchObject({ owner: null, linked: false });
     await call('production', 'POST', submit, 400, { multipart: { ...multipart, AddMe: 'true' } });
     await call('member', 'POST', submit, 400, { multipart, csrf: false });
-    // The member's steam_id claim is only a suggestion until separately verified.
+    // The member's steam_id claim is only a suggestion until an administrator links it.
     expect(await get('member', submit)).toMatchObject({ owner: 'fixture-member', linked: false });
     expect(await get('member', search, { params: { provider: 'steam', title: 'Member Race' } }))
       .toEqual([{ id: 780106, name: 'Member Racer' }]);
@@ -1007,7 +1021,7 @@ test.describe('Every registered HTTP endpoint', () => {
     expect(await get('admin', '/api/Games/get-all-usernames')).toEqual(mappings);
   });
 
-  test('concurrent ownership checks, recovery and disconnect preserve mappings and Game Night', async () => {
+  test('one administrator can approve their own and other links while ownership stays exclusive', async () => {
     const url = '/api/profile/connections';
     const review = url + '/review';
     const profile = role => get(role, '/api/profile');
@@ -1024,9 +1038,13 @@ test.describe('Every registered HTTP endpoint', () => {
     const decision = async (role, provider, action = 'approve') => {
       const pending = await row(role);
       const link = pending.links.find(item => item.provider === provider);
-      const { code } = (await profile(role)).connections.links.find(item => item.provider === provider);
-      if (code) expect(JSON.stringify(pending)).not.toContain(code);
-      return { memberId: pending.memberId, revision: pending.revision, group: link.group, code,
+      const personal = (await profile(role)).connections.links.find(item => item.provider === provider);
+      expect(personal.accountId).toBe(link.accountId);
+      for (const view of [link, personal]) {
+        expect(view).not.toHaveProperty('code');
+        expect(view).not.toHaveProperty('expiresAt');
+      }
+      return { memberId: pending.memberId, revision: pending.revision, group: link.group,
         provider, accountId: link.accountId, confirmed: true, action, sessionId: sessions.admin };
     };
     const decide = (body, expected = 204) => call('admin', 'POST', review, expected, { body });
@@ -1066,17 +1084,30 @@ test.describe('Every registered HTTP endpoint', () => {
       expect((await plan()).items.map(item => item.id)).toContain(before.id);
       expect((await voice()).games.map(item => item.appid)).toContain(200);
       await change('admin', 'request', 'discord', firstDiscordId);
-      await decide(await decision('admin', 'discord'), 403);
-      await change('admin', 'cancel', 'discord', firstDiscordId);
+      const self = await decision('admin', 'discord');
+      expect((await row('admin')).links[0].blocked).toBeFalsy();
+      await decide({ ...self, confirmed: false }, 400);
+      await decide({ ...self, sessionId: sessions.member }, 409);
+      await decide(self);
+      expect((await profile('admin')).accounts).toMatchObject({ steamId: null, discordId: firstDiscordId });
+      expect((await row('admin')).history[0]).toMatchObject({ action: 'approve', actorId: self.memberId });
+      await decide(self, 409);
+      // A Discord link also reserves the primary's Steam account and its alternates.
+      await change('member', 'request', 'steam', alternate);
+      await decide(await decision('member', 'steam'), 409);
+      await change('member', 'cancel', 'steam', alternate);
+      await change('admin', 'disconnect', 'discord', firstDiscordId, 204, { confirmed: true });
 
       const candidates = ['member', 'guest'];
-      await Promise.all(candidates.map(role => change(role, 'request', 'steam', alternate)));
+      await change('member', 'request', 'steam', secondSteamId);
       expect((await row('member')).links[0].claimMismatch).toBe(true);
+      await change('member', 'cancel', 'steam', secondSteamId);
+      await Promise.all(candidates.map(role => change(role, 'request', 'steam', alternate)));
+      expect((await row('member')).links[0].claimMismatch).toBe(false);
       for (const role of candidates) expect((await profile(role)).accounts).toBeUndefined();
       const approvals = await Promise.all(candidates.map(role => decision(role, 'steam')));
       expect(approvals[0].group).toEqual(['steam:' + firstSteamId, 'steam:' + alternate, 'discord:' + firstDiscordId]);
       await call('admin', 'POST', review, 400, { body: approvals[0], csrf: false });
-      await decide({ ...approvals[0], code: approvals[1].code }, 400);
       await decide({ ...approvals[0], group: [] }, 409);
       const attempts = await Promise.all(approvals.map(body => decide(body, [204, 409])));
       expect(attempts.map(response => response.status()).sort()).toEqual([204, 409]);
@@ -1154,6 +1185,56 @@ test.describe('Every registered HTTP endpoint', () => {
         }
       }
       await primary(null);
+    }
+  });
+
+  test('admin assignments recheck the active Authentik group and never expose raw directory data', async () => {
+    const path = '/api/profile/connections';
+    const directory = path + '/directory';
+    const assign = path + '/assign';
+    for (const role of ['anon', 'bot', 'production', 'member']) {
+      const status = role === 'member' ? 403 : 401;
+      await call(role, 'GET', directory, status);
+      await call(role, 'POST', assign, status, { body: {} });
+    }
+    const response = await call('admin', 'GET', directory, 200);
+    expect(response.headers()['cache-control']).toContain('no-store');
+    expect(await response.text()).not.toMatch(/opaque-17|@private|fixture-sensitive|fixture-directory-read|"email"|"subject"/);
+    const roster = await response.json();
+    expect(roster).toMatchObject({ source: 'authentik', warning: null });
+    expect(roster.members.map(person => person.login)).toEqual(
+      ['fixture-admin', 'fixture-ember', 'fixture-guest', 'fixture-juno', 'fixture-kite', 'fixture-member']);
+    const admin = roster.members.find(person => person.isSelf);
+    const ember = roster.members.find(person => person.login === 'fixture-ember');
+    const mapped = roster.mappings.find(item => item.group[0] === 'steam:' + firstSteamId);
+    const { sessionId } = await get('admin', '/api/session');
+    const body = ({ memberId, login, revision }) => ({
+      sessionId, confirmed: true, source: roster.source,
+      assignments: [{ memberId, login, revision, username: mapped.username, group: mapped.group, providers: ['steam'] }],
+    });
+    const submit = (data, expected) => call('admin', 'POST', assign, expected, { body: data });
+    await call('admin', 'POST', assign, 400, { csrf: false, body: body(ember) });
+    await submit({ ...body(ember), confirmed: false }, 400);
+    await submit({ ...body(ember), sessionId: 'wrong' }, 409);
+    await submit(body({ ...ember, revision: ember.revision + 1 }), 409);
+    const control = await client(identity);
+    try {
+      await expect(await control.post('/fixture/ember?active=false')).toBeOK();
+      await submit(body(ember), 409);
+    } finally {
+      await expect(await control.post('/fixture/ember?active=true')).toBeOK();
+      await control.dispose();
+    }
+    expect(await post('admin', assign, body(admin))).toEqual({ assigned: [admin.memberId], conflicts: [] });
+    try {
+      await submit(body(ember), 409);
+      const profile = await get('admin', '/api/profile');
+      expect(profile.accounts).toMatchObject({ steamId: firstSteamId, discordId: null });
+      expect(profile.connections.lastActions.steam).toBe('assign');
+    } finally {
+      const { connections } = await get('admin', '/api/profile');
+      await call('admin', 'POST', path, 204, { body: { sessionId, revision: connections.revision,
+        action: 'disconnect', provider: 'steam', accountId: firstSteamId, confirmed: true } });
     }
   });
 
@@ -1779,16 +1860,20 @@ test.describe('Every registered HTTP endpoint', () => {
     const queue = () => post('admin', '/api/update-jobs', { kind: 'libraries', steamIds: ['76561198000000088'] }, 202);
     const { operationId } = await queue();
     const { result } = await finishJob(operationId);
-    expect(result.failedToFetchGameDetails.sort()).toEqual([780001, 780002]);
+    expect(result.failedToFetchGameDetails.sort()).toEqual([780001, 780002, 780005]);
+    expect(result.storeLookupFailures.sort()).toEqual([780001, 780002]);
     const route = jobStatus + '/blacklist';
     const options = { path: { operationId }, body: [780001, 780002, 780001] };
     await call('member', 'POST', route, 403, options);
     await call('admin', 'POST', route, 400, { ...options, csrf: false });
     await call('admin', 'POST', route, 400, { ...options, body: [780001, 200] });
+    await call('admin', 'POST', route, 400, { ...options, body: [780001, 780005] });
     expect(await (await call('admin', 'POST', route, 200, options)).json()).toEqual({ added: 2, alreadyListed: 0 });
     expect(await (await call('admin', 'POST', route, 200, options)).json()).toEqual({ added: 0, alreadyListed: 2 });
     const next = await finishJob((await queue()).operationId);
     expect(next.result.skippedDueToBlacklist.sort()).toEqual([780001, 780002]);
+    expect(next.result.failedToFetchGameDetails).toEqual([780005]);
+    expect(next.result.storeLookupFailures).toEqual([]);
     const list = '/api/Games/blacklist';
     const remove = list + '/{appId}';
     const path = { appId: 780001 };
@@ -1807,7 +1892,8 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('admin', 'DELETE', remove, 204, { path });
     expect(await get('admin', list)).not.toContain(780001);
     const retry = await finishJob((await queue()).operationId);
-    expect(retry.result.failedToFetchGameDetails).toEqual([780001]);
+    expect(retry.result.failedToFetchGameDetails.sort()).toEqual([780001, 780005]);
+    expect(retry.result.storeLookupFailures).toEqual([780001]);
     expect(retry.result.skippedDueToBlacklist).toEqual([780002]);
   });
 

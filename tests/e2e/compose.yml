@@ -32,6 +32,7 @@ services:
     image: ${MONGO_IMAGE:?Missing test database image}
     volumes:
       - data:/data/db
+      - ./fixtures/brackets.js:/docker-entrypoint-initdb.d/brackets.js:ro
       - ./fixtures/seed.js:/docker-entrypoint-initdb.d/seed.js:ro
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.getSiblingDB('NH-Games').games.countDocuments() >= 55 ? 0 : 1)"]
@@ -63,6 +64,7 @@ services:
     command: ["node", "dist/index.js", "--smoke-test"]
     environment:
       API_URL_INTERNAL: https://app:8443
+      NERDHUB_PUBLIC_URL: ""
       NERDHUB_API_TOKEN: fixture-bot-token
       DISCORD_BOT_TOKEN: never-used
       NODE_EXTRA_CA_CERTS: /certs/ca.pem
@@ -118,6 +120,8 @@ services:
       Auth__ClientSecret: fixture-client-secret
       Auth__AdminGroup: nerdhub-admins
       Auth__ProfileSettingsUrl: "https://fixtures/if/user/#/settings"
+      Authentik__Token: fixture-directory-read
+      Authentik__GroupId: 612d34b4-713b-4944-9d95-e569591c6276
       Auth__DiscordApiToken: fixture-bot-token
       Auth__DataProtectionPath: /app/keys
       Community__Calendar: https://fixtures/calendar

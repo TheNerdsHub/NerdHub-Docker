@@ -6,7 +6,7 @@ const connections = '/api/profile/connections';
 const targets = [{ appId: 200, name: 'Fixture Alpha', amount: 2000 }];
 
 // This consumer uses the fixture API credential. It never contacts Discord.
-test('Discord DMs require a verified link, respect opt-out and only deliver fresh matches to the bot once', async ({ page, browser, browserName }) => {
+test('Discord DMs require an approved link, respect opt-out and only deliver fresh matches to the bot once', async ({ page, browser, browserName }) => {
   await restrictNetwork(page.context());
   const admin = await browser.newContext({ baseURL: app, ignoreHTTPSErrors: true });
   await restrictNetwork(admin);
@@ -51,18 +51,20 @@ test('Discord DMs require a verified link, respect opt-out and only deliver fres
     const apply = page.getByRole('button', { name: 'Save Preferences' });
     await enabled.check();
     await expect(dm).toBeDisabled();
-    await expect(page.getByRole('link', { name: 'Verify your Discord account in Profile' })).toHaveAttribute('href', '/profile');
+    await expect(page.getByRole('link', { name: 'Link your Discord account in Profile' })).toHaveAttribute('href', '/profile');
     await link('request');
     const pending = await profile();
     await save({ enabled: true, discordDm: true, discordLinkRevision: pending.revision }, 409);
     const row = (await (await reviewer.request.get(connections + '/review')).json()).find(record => record.login === 'fixture-member');
     const group = row.links.find(item => item.provider === 'discord').group;
-    const code = pending.links.find(item => item.provider === 'discord').code;
-    const approved = await reviewer.request.post(connections + '/review', {
-      headers: adminHeaders, data: { ...account, sessionId: reviewerId, action: 'approve', confirmed: true,
-        memberId: row.memberId, revision: row.revision, group, code },
-    });
-    expect(approved.status(), await approved.text()).toBe(204);
+    const review = async (action, revision) => {
+      const response = await reviewer.request.post(connections + '/review', {
+        headers: adminHeaders, data: { ...account, sessionId: reviewerId, action, confirmed: true,
+          memberId: row.memberId, revision, ...(action === 'approve' ? { group } : {}) },
+      });
+      expect(response.status(), await response.text()).toBe(204);
+    };
+    await review('approve', row.revision);
     connected = true;
     await save({ enabled: true, discordDm: true, discordLinkRevision: pending.revision }, 409);
     await page.reload();
@@ -174,22 +176,17 @@ test('Discord DMs require a verified link, respect opt-out and only deliver fres
     expect((await read()).settings.discordDm).toBe(false);
     expect((await read()).inbox.length).toBeGreaterThan(0);
 
-    // Re-verifying the same account never restores old consent. An admin
+    // Approving the same account again never restores old consent. An admin
     // revocation also invalidates an outstanding delivery receipt.
     await link('request');
-    const next = await profile();
-    const review = (action, revision, code) => reviewer.request.post(connections + '/review', {
-      headers: adminHeaders, data: { ...account, sessionId: reviewerId, action, confirmed: true,
-        memberId: row.memberId, revision, group, code },
-    });
-    expect((await review('approve', next.revision, next.links.find(link => link.provider === 'discord').code)).status()).toBe(204);
+    await review('approve', (await profile()).revision);
     connected = true;
     expect((await read()).discord).toMatchObject({ status: 'ready', subscribed: false });
     expect((await claim()).status()).toBe(204);
     await save({ discordDm: true });
     await again();
     const outstanding = await (await claim()).json();
-    expect((await review('revoke', (await profile()).revision)).status()).toBe(204);
+    await review('revoke', (await profile()).revision);
     connected = false;
     await complete(outstanding, 'sent', 409);
     const revoked = await read();

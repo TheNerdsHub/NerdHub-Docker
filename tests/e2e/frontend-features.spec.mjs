@@ -296,9 +296,13 @@ test('game details show requirements, storefront links and expandable playtime, 
 
 test('home changes from sign-in prompt to daily quote and keeps configured community links after sign-out', async ({ page }) => {
   await page.goto('/');
+  const guide = page.getByRole('link', { name: /Member Guide/ });
   await expect(page.getByRole('button', { name: 'Sign In to See the Quote' })).toBeVisible();
+  await expect(guide).toHaveCount(0);
   await expect(page.getByRole('link', { name: /Calendar/ })).toHaveAttribute('href', 'https://fixtures/calendar');
   await signIn(page, 'member');
+  await expect(guide).toHaveAttribute('href', 'https://github.com/TheNerdsHub/NerdHub-Docker/wiki/Member-guide');
+  await expect(guide).toHaveAttribute('rel', /noreferrer/);
   await expect(page.getByText(/Legacy archive|Bot-captured fixture|Seed quote \d{2}/)).toBeVisible();
   const response = await page.request.get('/api/Quotes/daily');
   await expect(response).toBeOK();
@@ -316,6 +320,7 @@ test('home changes from sign-in prompt to daily quote and keeps configured commu
   expect((await signedOut).status()).toBe(200);
   await expect(page).toHaveURL(`${app}/`);
   await expect(page.getByRole('button', { name: 'Sign In to See the Quote' })).toBeVisible();
+  await expect(guide).toHaveCount(0);
   await expect(page.getByRole('link', { name: /Calendar/ })).toBeVisible();
 });
 
@@ -498,19 +503,22 @@ test('admin sees expired jobs, submits a scoped refresh, and sees a bulk refresh
   expect(gameReads).toBe(3);
 });
 
-test('admins can exclude individual failed games before blacklisting', async ({ page }) => {
+test('admins can select only explicit Steam lookup failures for bulk blacklisting', async ({ page }) => {
   await signIn(page, 'admin');
   await page.goto('/admin?section=accounts');
   await page.getByLabel('Steam IDs (Comma Separated)', { exact: true }).fill('76561198000000089');
   const sync = page.getByRole('button', { name: 'Update Libraries' });
   await sync.click();
-  await page.getByRole('button', { name: 'Review Failed App IDs (2)' }).click({ timeout: 30000 });
-  await page.getByRole('checkbox', { name: '780004' }).uncheck();
+  await page.getByRole('button', { name: 'Review Steam Lookup Failures (2)' }).click({ timeout: 30000 });
+  await expect(page.getByText(/Library games without a clear answer from Steam · 1/)).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: '780005' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add 0 to Blacklist' })).toBeDisabled();
+  await page.getByRole('checkbox', { name: '780003' }).check();
   await page.getByRole('button', { name: 'Add 1 to Blacklist' }).click();
   await expect(page.getByText(/Added 1 to the blacklist/)).toBeVisible();
   await sync.click();
-  await page.getByRole('button', { name: 'Review Failed App IDs (1)' }).click({ timeout: 30000 });
-  await expect(page.getByRole('checkbox', { name: '780004' })).toBeChecked();
+  await page.getByRole('button', { name: 'Review Steam Lookup Failures (1)' }).click({ timeout: 30000 });
+  await expect(page.getByRole('checkbox', { name: '780004' })).not.toBeChecked();
   await page.goto('/admin?tool=blacklist');
   await page.getByRole('searchbox', { name: 'Search Blacklist by App ID' }).fill('780003');
   await expect(page.getByRole('link', { name: 'Steam for App ID 780003' }))
@@ -528,7 +536,7 @@ test('admins can exclude individual failed games before blacklisting', async ({ 
   await page.goto('/admin?section=accounts');
   await page.getByLabel('Steam IDs (Comma Separated)', { exact: true }).fill('76561198000000089');
   await sync.click();
-  await expect(page.getByRole('button', { name: 'Review Failed App IDs (2)' })).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole('button', { name: 'Review Steam Lookup Failures (2)' })).toBeVisible({ timeout: 30000 });
 });
 
 test('blacklist search offers exact manual additions with confirmation', async ({ page }) => {

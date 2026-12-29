@@ -39,6 +39,8 @@ if [[ "${1:-}" == --price-benchmark ]]; then
 elif [[ "${1:-}" == --igdb ]]; then
   services=(app)
   compose+=(-f "$suite_dir/igdb.yml")
+elif [[ "$#" == 1 && "$1" == --member-benchmark ]]; then
+  services=(app)
 fi
 cleanup() {
   local status="$?"
@@ -133,6 +135,11 @@ if [[ "$#" == 1 && "$1" == --catalog-benchmark ]]; then
   "${compose[@]}" exec -T mongo mongosh --quiet --file /dev/stdin < "$suite_dir/fixtures/catalog.js"
   "${run_tests[@]}" -e E2E_CATALOG=1 tests npm test -- catalog-benchmark.spec.mjs
   "${compose[@]}" exec -T mongo mongosh --quiet --file /dev/stdin < "$suite_dir/fixtures/explain.js" > "$E2E_ARTIFACTS/explain.json"
+  exit 0
+fi
+if [[ "$#" == 1 && "$1" == --member-benchmark ]]; then
+  "${compose[@]}" exec -T mongo mongosh --quiet --file /dev/stdin < "$suite_dir/fixtures/member-benchmark.js"
+  "${run_tests[@]}" -e E2E_MEMBER_BENCHMARK=1 tests npm test -- member-benchmark.spec.mjs
   exit 0
 fi
 if (( $# == 0 )) || [[ "${1:-}" == deployment.spec.mjs ]]; then

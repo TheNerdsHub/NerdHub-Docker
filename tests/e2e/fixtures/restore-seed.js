@@ -8,8 +8,15 @@
   catalog.games.createIndex({ appid: 1 }, { unique: true, sparse: true });
   catalog.gameMerges.insertOne({ _id: 'catalog', parents: { [source.toString()]: target }, revision: NumberLong('1') });
   catalog.scheduledTasks.insertOne({ _id: 'nightly', task: { kind: 'prices' }, frequency: 'daily', enabled: false });
-  catalog.brackets.insertOne({ _id: 'finals', revision: NumberLong('3'), winners: [1, 2] });
-  catalog.bracketPicks.insertOne({ _id: 'finals:member', bracketId: 'finals', winners: [1, 2] });
+  const final = '0123456789abcdef01234567';
+  catalog.brackets.insertOne({ _id: final, size: 2, teams: ['A', 'B'], rounds: ['Final'], revision: 3, winners: ['A'] });
+  catalog.bracketPicks.insertMany([
+    { _id: final + ':user:endpoint-test-member', winners: ['A'], revision: 4, displayName: 'Example' },
+    { _id: final + ':user:with:colon', winners: [null], revision: 2 },
+    { _id: final + ':browser:1234567890abcdef1234567890abcdef', winners: ['B'], revision: 1, displayName: 'Player' },
+    { _id: final + ':member:30eb3eb3cc8ca7425d0632a0b658845281080d0e328cedb22364d77d728a8244',
+      winners: ['B'], revision: 3, displayName: 'Other issuer' },
+  ]);
   catalog.memberProfiles.insertOne({ _id: 'member', displayName: 'Example', revision: NumberLong('2'),
     platforms: { steam: { username: 'Example', shared: true }, discord: { username: 'Private' },
       'legacy-platform': { url: 'https://example.test', shared: true } } });

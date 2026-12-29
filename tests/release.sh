@@ -52,6 +52,8 @@ reject
 sed -i 's/02$/01/' "$discord"
 ./.github/scripts/publish-pair.sh
 test "$(grep -c '^image push ' "$RUNNER_TEMP/writes")" = 2
+grep -Fxq "# $SOURCE_COMMITS" "$RUNNER_TEMP/release.env"
+grep -Fxq "# Docker $GITHUB_SHA" "$RUNNER_TEMP/release.env"
 for component in app discord; do
     repo="ghcr.io/thenerdshub/nerdhub-$component"
     grep -Fxq "image push $repo:$APP_VERSION" "$RUNNER_TEMP/writes"
@@ -59,3 +61,48 @@ for component in app discord; do
 done
 tail -n "$(wc -l <runtime.env)" "$RUNNER_TEMP/release.env" | cmp - runtime.env
 echo 'Release preflight rejected mixed versions, projects and image IDs before any simulated push.'
+
+# Simulate two pushes finishing in reverse order. The old run must leave the
+# latest tags alone, even if the other three repositories have not moved.
+export GITHUB_REPOSITORY=TheNerdsHub/NerdHub-Docker GITHUB_OUTPUT="$RUNNER_TEMP/outputs"
+export GH_TOKEN=mock-read DOCKER_TOKEN=mock-docker
+export GITHUB_SHA=1111111111111111111111111111111111111111
+export SOURCE_COMMITS="Backend $GITHUB_SHA, Frontend $GITHUB_SHA, Discord $GITHUB_SHA"
+cat > "$RUNNER_TEMP/gh" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $1 == api && $3 == --jq && $4 == .object.sha ]]
+[[ $2 =~ ^repos/TheNerdsHub/NerdHub-(Docker|Backend|Frontend|Discord)/git/ref/heads/main$ ]]
+component=${BASH_REMATCH[1]}
+if [[ $component == Docker ]]; then test "$GH_TOKEN" = mock-docker
+else test "$GH_TOKEN" = mock-read; fi
+echo "$component" >> "$RUNNER_TEMP/lookups"
+case "${MOVED:-}" in
+    "$component") echo 2222222222222222222222222222222222222222 ;;
+    unavailable) exit 1 ;;
+    malformed) echo null ;;
+    *) echo "$GITHUB_SHA" ;;
+esac
+MOCK
+chmod +x "$RUNNER_TEMP/gh"
+test "$(command -v gh)" = "$RUNNER_TEMP/gh"
+check_refs() {
+    : > "$GITHUB_OUTPUT"
+    : > "$RUNNER_TEMP/lookups"
+    REQUIRE_CURRENT="$1" MOVED="$2" ./.github/scripts/check-release-refs.sh
+}
+check_refs true unchanged
+test "$(cat "$GITHUB_OUTPUT")" = current=true
+test "$(cat "$RUNNER_TEMP/lookups")" = $'Docker\nBackend\nFrontend\nDiscord'
+for component in Docker Backend Frontend Discord; do
+    check_refs true "$component"
+    test "$(cat "$GITHUB_OUTPUT")" = current=false
+done
+for failure in unavailable malformed; do
+    if check_refs true "$failure"; then exit 1; fi
+    test ! -s "$GITHUB_OUTPUT"
+done
+check_refs false Backend
+test "$(cat "$GITHUB_OUTPUT")" = current=true
+test ! -s "$RUNNER_TEMP/lookups"
+echo 'Automatic releases require all four current revisions. Explicit manual selections remain available.'

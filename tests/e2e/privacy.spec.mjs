@@ -3,6 +3,125 @@ import { app, firstSteamId, restrictNetwork, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
+test('Back restores collapsed quote groups without storing private names in history', async ({ page }) => {
+  await signIn(page, 'member');
+  await page.goto('/quotes?q=Seed+quote');
+  const alice = page.getByRole('button', { name: 'Alice', exact: true });
+  const lounge = page.getByRole('button', { name: 'lounge', exact: true });
+  const grouping = page.getByRole('group', { name: 'Group Quotes' });
+  await alice.click();
+  await grouping.getByRole('button', { name: 'Channel' }).click();
+  await lounge.click();
+  await expect(lounge).toHaveAttribute('aria-expanded', 'false');
+  const profile = page.getByRole('link', { name: 'Profile', exact: true });
+  await profile.click();
+  const signOut = page.getByRole('button', { name: 'Sign Out', exact: true });
+  await expect(signOut).toBeVisible();
+  await page.goBack();
+  await expect(lounge).toHaveAttribute('aria-expanded', 'false');
+  await grouping.getByRole('button', { name: 'Person' }).click();
+  await expect(alice).toHaveAttribute('aria-expanded', 'false');
+  await profile.click();
+  await signOut.click();
+  await expect(page).toHaveURL(app + '/');
+  const snapshots = await page.evaluate(() => Object.values(sessionStorage).join('\n'));
+  expect(snapshots).toContain('quote-group-visibility');
+  expect(snapshots).not.toMatch(/alice|lounge/i);
+  await signIn(page, 'admin');
+  await page.goto('/quotes?q=Seed+quote');
+  await expect(alice).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('quote searches replace history and stay with the current login while sorting survives sign-out', async ({ page }) => {
+  await signIn(page, 'member');
+  await page.getByRole('link', { name: 'Quotes', exact: true }).click();
+  const search = page.getByRole('searchbox', { name: 'Search Quotes' });
+  const sort = page.getByRole('group', { name: 'Sort Quotes' }).getByRole('button', { name: 'Submitter' });
+  await search.fill('Seed quote 11');
+  await expect(page).toHaveURL(url => url.searchParams.get('q') === 'Seed quote 11');
+  await sort.click();
+  await expect(page).toHaveURL(url => url.searchParams.get('sort') === 'submitter');
+  await page.goBack();
+  await expect(page).toHaveURL(app + '/');
+  await page.goto('/quotes');
+  await expect(search).toHaveValue('Seed quote 11');
+  await page.goto('/profile');
+  await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
+  await expect(page).toHaveURL(app + '/');
+  await signIn(page, 'admin');
+  await page.goto('/quotes');
+  await expect(search).toHaveValue('');
+  await expect(sort).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a fresh login cannot inherit a quote filter even when sign-out was skipped', async ({ page }) => {
+  await signIn(page, 'member');
+  await page.goto('/quotes?persons=Alice&channels=lounge&from=2024-04-03&through=2024-04-07');
+  const search = page.getByRole('searchbox', { name: 'Search Quotes' });
+  await search.fill('Seed quote');
+  await expect(page).toHaveURL(url => url.searchParams.get('q') === 'Seed quote');
+  await signIn(page, 'admin');
+  await page.goto('/quotes?view=table');
+  await expect(search).toHaveValue('');
+  await expect(page.getByLabel('From Date')).toHaveValue('');
+  await expect(page.getByLabel('Through Date')).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Clear All Filters' })).toBeDisabled();
+});
+
+test('cross-tab sign-out removes quote filters from the old tab even when offline', async ({ page, context }) => {
+  await signIn(page, 'member');
+  await page.goto('/quotes?view=table&persons=Alice&channels=lounge&groupBy=channel');
+  await page.getByRole('searchbox', { name: 'Search Quotes' }).fill('Seed quote');
+  await expect(page).toHaveURL(url => url.searchParams.get('q') === 'Seed quote');
+  const profile = await context.newPage();
+  await profile.goto('/profile');
+  await page.route('**/api/session', route => route.fulfill({ status: 503 }));
+  await profile.getByRole('button', { name: 'Sign Out', exact: true }).click();
+  await expect(profile).toHaveURL(app + '/');
+  await expect(page).toHaveURL(app + '/quotes?view=table&groupBy=channel');
+  await expect(page.getByRole('heading', { name: 'Sign In to Continue' })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('nerdhub-quotes'))).toBeNull();
+});
+
+test('reloading a search after silent expiry does not put it in the next sign-in destination', async ({ page, context }) => {
+  await signIn(page, 'member');
+  await page.goto('/quotes');
+  const search = page.getByRole('searchbox', { name: 'Search Quotes' });
+  await search.fill('Seed quote 11');
+  await expect(page).toHaveURL(url => url.searchParams.get('q') === 'Seed quote 11');
+  await page.reload();
+  await expect(search).toHaveValue('Seed quote 11');
+  await context.clearCookies();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Sign In to Continue' })).toBeVisible();
+  await expect(page).toHaveURL(app + '/quotes?groupBy=quotedPersons');
+  await page.locator('main').getByRole('button', { name: 'Sign In', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in as admin' }).click();
+  await expect(search).toHaveValue('');
+});
+
+test('expiry drops a stale quote search but an explicit shared link survives sign-in', async ({ page, context }) => {
+  await signIn(page, 'member');
+  await page.goto('/quotes');
+  const search = page.getByRole('searchbox', { name: 'Search Quotes' });
+  await search.fill('Seed quote 11');
+  await expect(page).toHaveURL(url => url.searchParams.get('q') === 'Seed quote 11');
+  await context.clearCookies();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('heading', { name: 'Sign In to Continue' })).toBeVisible();
+  await expect(page).toHaveURL(app + '/quotes?groupBy=quotedPersons');
+  const shared = '/quotes?q=Seed+quote&channels=lounge&groupBy=channel';
+  await page.goto(shared);
+  await page.locator('main').getByRole('button', { name: 'Sign In', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in as admin' }).click();
+  await expect(page).toHaveURL(app + shared);
+  await expect(search).toHaveValue('Seed quote');
+  await expect(page.getByRole('button', { name: 'lounge ×' })).toBeVisible();
+  await page.goto('/quotes');
+  await expect(search).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Clear All Filters' })).toBeDisabled();
+});
+
 for (const width of [375, 1280]) {
   test('guests see only counts and cannot restore private filters at ' + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });

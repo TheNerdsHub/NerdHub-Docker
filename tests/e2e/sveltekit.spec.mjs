@@ -23,6 +23,50 @@ test('only the bare catalog restores saved preferences and shared searches use U
   await expect(page.locator('main a[href="/games/200"]')).toHaveCount(0);
 });
 
+test('a free LAN mode takes priority over a mod on desktop and narrow game cards', async ({ page }) => {
+  await signIn(page, 'member');
+  await page.route('**/api/catalog?*', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const game = data.items.find(item => item.appid === 200);
+    if (game) {
+      const freeVersions = [{ store: 'GOG', withAds: false }];
+      game.partyPlay = {
+        minPlayers: 2, maxPlayers: 4, singleCopy: false,
+        additionalModes: [{ minPlayers: 2, maxPlayers: 5, connection: 'lan', freeVersions }],
+        mod: { minPlayers: 2, maxPlayers: 8, name: 'Fixture mod', allPlayers: true, freeVersions },
+      };
+    }
+    await route.fulfill({ response, json: data });
+  });
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Browse Games', exact: true }).click();
+  const search = page.getByRole('searchbox', { name: 'Search Games' });
+  await search.fill('Fixture');
+  await expect(page).toHaveURL(/q=Fixture/);
+  await search.fill('200');
+  await expect(page).toHaveURL(/q=200/);
+  const card = page.locator('.game-card').filter({ hasText: 'Fixture Alpha' });
+  const link = card.getByRole('link');
+  await expect(link).toContainText('Free on GOG · LAN');
+  await expect(link).not.toContainText('Mod required');
+  await page.mouse.move(0, 0);
+  const border = await card.evaluate(el => getComputedStyle(el).borderColor);
+  await link.hover();
+  await expect(card).not.toHaveCSS('border-color', border);
+  await card.locator('summary').focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(link).toBeFocused();
+  await expect(link).toHaveCSS('outline-style', 'solid');
+  await page.setViewportSize({ width: 360, height: 740 });
+  await expect(link).toContainText('Free on GOG · LAN');
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await card.locator('summary').click();
+  await expect(card).toContainText('First fixture player');
+  await page.goBack();
+  await expect(page).toHaveURL(app + '/');
+});
+
 test('Load More keeps saved sorting and supports manual recovery after a request fails', async ({ page }) => {
   await page.addInitScript(() => {
     window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
@@ -115,7 +159,32 @@ test('prerenders public shells and serves hashed assets with production cache he
   }
   const manifest = await page.request.get('/manifest.json');
   expect(manifest.ok()).toBe(true);
-  expect(await manifest.json()).toMatchObject({ start_url: '/', display: 'standalone' });
+  const settings = await manifest.json();
+  expect(settings).toMatchObject({
+    start_url: '/', display: 'standalone', name: 'NerdHub', theme_color: '#0c1120', background_color: '#0c1120',
+  });
+  await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(app + '/games/200');
   await expect(page.getByRole('heading', { name: 'Fixture Alpha' })).toBeVisible();
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', settings.theme_color);
+  expect(settings.icons).toHaveLength(2);
+  for (const [index, rel] of ['icon', 'apple-touch-icon'].entries()) {
+    const icon = settings.icons[index];
+    const link = page.locator(`link[rel="${rel}"]`);
+    await expect(link).toHaveJSProperty('href', new URL(icon.src, app).href);
+    const response = await page.request.get(icon.src);
+    expect(response.headers()['content-type']).toBe(icon.type);
+    if (rel === 'icon') {
+      await expect(link).toHaveAttribute('type', icon.type);
+      await expect(link).toHaveAttribute('sizes', icon.sizes);
+      expect((await response.body()).length).toBeLessThan(16 * 1024);
+    }
+    const size = await page.evaluate(async src => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      return `${image.naturalWidth}x${image.naturalHeight}`;
+    }, icon.src);
+    expect(size).toBe(icon.sizes);
+  }
 });

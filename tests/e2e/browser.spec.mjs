@@ -187,6 +187,7 @@ test('real member sign-in unlocks quotes and profile and keeps the admin route r
   await expect(page.getByText('member@example.test')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Linked Accounts' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Connect Steam', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Linked Accounts' }).getByRole('link', { name: 'Admin → Accounts' })).toHaveCount(0);
   await expect(page.locator('a[href="https://steamcommunity.com/profiles/76561198000000001"]')).toHaveCount(0);
   const edit = page.getByRole('button', { name: 'Edit Profile' });
   await edit.click();
@@ -229,6 +230,8 @@ test('real member sign-in unlocks quotes and profile and keeps the admin route r
 
   await page.goto('/admin');
   await expect(page.getByRole('heading', { name: 'Administrator Access Required' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review Profile Links' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Link Profiles', exact: true })).toHaveCount(0);
 });
 
 test('admin signs in, deletes a quote, and can follow a pricing update', async ({ page }) => {

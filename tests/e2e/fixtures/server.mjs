@@ -69,6 +69,33 @@ function jwt(claims) {
   return `${data}.${sign('RSA-SHA256', Buffer.from(data), privateKey).toString('base64url')}`;
 }
 
+// The public usernames are intentionally different from these users' subjects.
+const directoryIds = { ember: 'opaque-17', juno: 'opaque-42', kite: 'opaque-67' };
+const subject = role => Object.hasOwn(directoryIds, role) ? directoryIds[role] : `fixture-${role}`;
+let emberActive = true;
+
+function directory(request, response, url) {
+  const group = '612d34b4-713b-4944-9d95-e569591c6276';
+  const query = url.searchParams;
+  if (request.headers.authorization !== 'Bearer fixture-directory-read') return json(response, {}, 403);
+  if (query.get('groups_by_pk') !== group || query.get('is_active') !== 'true' ||
+      query.getAll('type').sort().join() !== 'external,internal') return json(response, {}, 400);
+  const page = Number(query.get('page'));
+  if (![1, 2].includes(page)) return json(response, {}, 400);
+  const person = (role, name, extra = {}) => ({
+    uid: subject(role), username: 'fixture-' + role, name, type: 'internal', is_active: true, groups: [group],
+    email: role + '@private.invalid', attributes: { private: 'fixture-sensitive' }, ...extra,
+  });
+  const pages = [
+    [person('admin', 'Admin'), person('member', 'Test Member'), person('guest', 'Test Guest'),
+      person('wrong', 'Outside', { groups: [] }), person('worker', 'Robot', { type: 'service_account' })],
+    [person('ember', 'Ember Fox', { is_active: emberActive }), person('juno', 'Juno Ray', { type: 'external' }),
+      person('kite', 'Kite Owl'), person('inactive', 'Inactive', { is_active: false })],
+  ];
+  return json(response, { pagination: { current: page, next: page === 1 ? 2 : 0, count: pages.flat().length },
+    results: pages[page - 1] });
+}
+
 async function oidc(request, response, url) {
   if (url.pathname === '/.well-known/openid-configuration') {
     return json(response, {
@@ -110,6 +137,9 @@ async function oidc(request, response, url) {
       <button name="account" value="member">Sign in as member</button>
       <button name="account" value="guest">Sign in as guest</button>
       <button name="account" value="admin">Sign in as admin</button>
+      <button name="account" value="ember">Sign in as ember</button>
+      <button name="account" value="juno">Sign in as juno</button>
+      <button name="account" value="kite">Sign in as kite</button>
       <button name="account" value="cancel">Cancel Sign-in</button>
       </form></main>`);
   }
@@ -119,7 +149,8 @@ async function oidc(request, response, url) {
     const query = pending.get(input.get('id'));
     pending.delete(input.get('id'));
     const account = input.get('account');
-    if (!query || !['member', 'admin', 'guest', 'cancel'].includes(account)) return json(response, { error: 'invalid_request' }, 400);
+    if (!query || !['member', 'admin', 'guest', 'cancel', ...Object.keys(directoryIds)].includes(account))
+      return json(response, { error: 'invalid_request' }, 400);
     const code = account === 'cancel' ? null : randomUUID();
     if (code) codes.set(code, { account, query, picture: input.get('picture') });
     const result = code ? 'code' : 'error';
@@ -166,8 +197,9 @@ async function oidc(request, response, url) {
       expires_in: 300,
       access_token: randomUUID(),
       id_token: jwt({
-        iss: issuer, aud: clientId, sub: `fixture-${entry.account}`, iat: now, exp: now + 300,
+        iss: issuer, aud: clientId, sub: subject(entry.account), iat: now, exp: now + 300,
         ...(entry.account === 'member' ? { steam_id: '76561198000000001' } : {}),
+        ...(entry.account === 'ember' ? { steam_id: '76561198000000402' } : {}),
         groups: entry.account === 'admin' ? ['nerdhub-members', 'nerdhub-admins'] : ['nerdhub-members'],
         nonce: entry.query.get('nonce'), preferred_username: `fixture-${entry.account}`,
         picture, given_name: 'Test', family_name: entry.account, email: `${entry.account}@example.test`,
@@ -206,8 +238,8 @@ function steamLibrary(response, url) {
     '76561198000000001': [200, 206],
     '76561198000000002': [200, 201],
     '76561198000000004': [],
-    '76561198000000088': [780001, 780002],
-    '76561198000000089': [780003, 780004],
+    '76561198000000088': [780001, 780002, 780005],
+    '76561198000000089': [780003, 780004, 780005],
   }[steamId];
   const ids = input.appids_filter ?? [];
   observations.push({ kind: 'library', steamId, ids });
@@ -235,7 +267,7 @@ function steamStore(response, url) {
   observations.push({ kind: filter ? 'price' : 'metadata', ids, country: url.searchParams.get('cc') });
   if ((!filter && ids.length !== 1) || (filter && filter !== 'price_overview'))
     return json(response, { error: 'unexpected_store_query' }, 400);
-  if (!filter && ids[0] === 780104) return json(response, {});
+  if (!filter && [780104, 780005].includes(ids[0])) return json(response, {});
   return json(response, Object.fromEntries(ids.map(id => {
     if (id === 206 && filter) return [id, { success: false }];
     if (id === 204 && filter && !(process.env.E2E_PRICES && ids.length === 1)) return [id, { success: true, data: { price_overview: {
@@ -312,6 +344,11 @@ const server = createServer({
     if (url.hostname === 'api.steampowered.com') return steamLibrary(response, url);
     if (url.hostname === 'store.steampowered.com') return steamStore(response, url);
     if (url.hostname !== 'fixtures') return json(response, { error: 'unknown_fixture_host' }, 404);
+    if (url.pathname === '/api/v3/core/users/') return directory(request, response, url);
+    if (url.pathname === '/fixture/ember' && request.method === 'POST') {
+      emberActive = url.searchParams.get('active') === 'true';
+      return json(response, { emberActive });
+    }
     if (url.pathname === '/if/user/') return html(response, '<h1>Fixture user settings</h1>');
     if (url.pathname === '/avatar/first.png' || url.pathname === '/avatar/replacement.png') {
       response.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });

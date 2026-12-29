@@ -8,6 +8,8 @@ cp setup.sh docker-compose.yml compose.local.yml stack.env runtime.env "$temp"
 cd "$temp"
 export COMPOSE_DISABLE_ENV_FILE=1
 unset APP_IMAGE DISCORD_IMAGE APP_PORT MONGO_IMAGE IMGPROXY_IMAGE
+unset AUTHENTIK_DIRECTORY_TOKEN AUTHENTIK_MEMBER_GROUP_ID AUTHENTIK_SUBJECT_MODE
+unset OIDC_AUTHORITY OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_ADMIN_GROUP OIDC_PROFILE_SETTINGS_URL
 printf 'APP_IMAGE=ghcr.io/thenerdshub/nerdhub-app@sha256:%064d\nDISCORD_IMAGE=ghcr.io/thenerdshub/nerdhub-discord@sha256:%064d\n' 1 2 > release.env
 mkdir defaults
 cp setup.sh docker-compose.yml defaults/
@@ -72,9 +74,45 @@ cp setup.sh docker-compose.yml oidc/
 ( cd oidc && printf 'n\nplaceholder-token\n\ny\nhttps://auth.example.org/\napp\nplaceholder-secret\n\nadmins\nhttps://auth.example.org/if/user/#/settings\n\n\n\n\n' | ./setup.sh ) >>output 2>&1
 grep -Fxq 'OIDC_PROFILE_SETTINGS_URL="https://auth.example.org/if/user/#/settings"' oidc/.env
 ( cd oidc && docker compose --env-file .env config | grep -Fq 'Auth__ProfileSettingsUrl: https://auth.example.org/if/user/#/settings' )
+for key in AUTHENTIK_DIRECTORY_TOKEN AUTHENTIK_MEMBER_GROUP_ID AUTHENTIK_SUBJECT_MODE; do
+    grep -Fxq "$key=" stack.env
+    grep -Fxq "$key=\"\"" defaults/.env
+    grep -Fxq "$key=\"\"" oidc/.env
+done
+(
+    cd oidc
+    # An older sign-in deployment should still work without directory access.
+    sed -i '/^AUTHENTIK_/d' .env
+    cp .env original
+    printf '\n\n\nn\n' | ./setup.sh
+    cmp .env original
+    cat >>.env <<'DATA'
+AUTHENTIK_DIRECTORY_TOKEN="placeholder-directory-token"
+AUTHENTIK_MEMBER_GROUP_ID="1651df97-2aa2-4cfc-b0c3-6eb28f290f15"
+AUTHENTIK_SUBJECT_MODE="user_uuid"
+DATA
+    cp .env original
+    printf '\n9911\n\nn\ny\n' | ./setup.sh
+    cmp .env.previous original
+    sed 's/^APP_PORT=.*/APP_PORT="9911"/' original | cmp - .env
+    docker compose --env-file .env config --format json | python3 -I -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+app = services["app"]["environment"]
+assert app["Auth__AdminGroup"] == "admins"
+assert app["Auth__ClientSecret"] == "placeholder-secret"
+assert app["Authentik__Token"] == "placeholder-directory-token"
+assert app["Authentik__GroupId"] == "1651df97-2aa2-4cfc-b0c3-6eb28f290f15"
+assert app["Authentik__SubjectMode"] == "user_uuid"
+for name, service in services.items():
+    if name != "app":
+        assert "placeholder-directory-token" not in json.dumps(service)
+        assert not any(key.startswith("Authentik__") for key in service.get("environment", {}))
+'
+) >>output 2>&1
 test ! -e should-not-exist
 if grep -qE 'placeholder|mongodb://|key#|should-not-exist|calendar.example' output; then
     echo 'Setup printed private configuration.' >&2
     exit 1
 fi
-echo 'Setup preserved custom values, secrets, pinned overrides, permissions and rollback copies.'
+echo 'Setup preserved custom values, secrets, pinned overrides, permissions and rollback copies. Only the app received the optional Authentik settings.'

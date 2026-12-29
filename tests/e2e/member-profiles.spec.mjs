@@ -69,43 +69,67 @@ test('members can preview, find, and withdraw a shared handle', async ({ browser
   }
 });
 
-test('an administrator reviews proof sent from each provider before links appear', async ({ browser }) => {
-  const { context, page, token } = await signedIn(browser, 'member');
-  const { context: second, page: reviewer } = await signedIn(browser, 'admin');
+test('an administrator approves a member’s Steam and Discord links without a code', async ({ browser }) => {
+  await reviewLinks(browser, 'member');
+});
+
+test('one administrator can request and approve their own links in a single sign-in', async ({ browser }) => {
+  await reviewLinks(browser, 'admin');
+});
+
+async function reviewLinks(browser, role) {
+  const { context, page, token } = await signedIn(browser, role);
+  const { context: second, page: reviewer } = role === 'admin'
+    ? { context, page: await context.newPage() }
+    : await signedIn(browser, 'admin');
   const accounts = page.getByRole('region', { name: 'Linked Accounts' });
   const button = (root, name) => root.getByRole('button', { name, exact: true });
   const review = reviewer.getByRole('dialog', { name: 'Review Profile Links' });
-  const member = review.getByRole('region', { name: 'fixture-member', exact: true });
+  const login = 'fixture-' + role;
+  const member = review.getByRole('region', { name: login, exact: true });
   try {
+    if (role === 'admin') {
+      await expect(accounts.getByRole('link', { name: 'Admin → Accounts' })).toHaveAttribute('href', '/admin?section=accounts');
+      await expect(accounts).toContainText('Link Profiles');
+    } else {
+      await expect(accounts).toContainText('An administrator can link your existing accounts for you.');
+    }
     await reviewer.goto('/admin?section=accounts');
     for (const [provider, id] of [['Steam', firstSteamId], ['Discord', firstDiscordId]]) {
       await button(accounts, 'Connect ' + provider).click();
       const input = accounts.getByLabel(provider + ' ID');
-      if (provider === 'Steam') await expect(input).toHaveValue(id);
+      if (role === 'member' && provider === 'Steam') await expect(input).toHaveValue(id);
+      const request = button(accounts, 'Request ' + provider + ' Link');
       await input.fill('invalid');
-      await expect(button(accounts, 'Verify ' + provider)).toBeDisabled();
+      await expect(request).toBeDisabled();
       await input.fill(id);
-      await button(accounts, 'Verify ' + provider).click();
-      await expect(accounts.getByText('Awaiting verification', { exact: false })).toBeVisible();
+      await request.click();
+      await expect(accounts.getByRole('status')).toHaveText('Awaiting approval · ' + id);
+      await expect(accounts.locator('code')).toHaveCount(0);
       await expect(accounts.locator('a[href$="' + id + '"]')).toHaveCount(0);
-      const code = await accounts.locator('code').innerText();
+      if (role === 'member' && provider === 'Steam') {
+        await button(accounts, 'Cancel Steam Request').click();
+        await button(accounts, 'Connect Steam').click();
+        await request.click();
+        await expect(accounts.getByRole('status')).toHaveText('Awaiting approval · ' + id);
+      }
 
       await button(reviewer, 'Review Profile Links').click();
       await expect(member).toContainText(id);
-      await expect(review).not.toContainText(code);
       await button(member, 'Review ' + provider).click();
-      await review.getByLabel('Verification Code').fill(code);
+      await expect(review.getByRole('textbox')).toHaveCount(0);
       const approve = button(review, 'Approve Link');
       await expect(approve).toBeDisabled();
-      await review.getByRole('checkbox').check();
+      await review.getByRole('checkbox', { name: 'I checked the member and linked accounts.' }).check();
       await approve.click();
-      await expect(review.getByRole('status')).toContainText('link approved for fixture-member');
+      await expect(review.getByRole('status')).toContainText('link approved for ' + login);
       await member.getByText('Recent History').click();
       await expect(member).toContainText('fixture-admin');
       await button(review, 'Close').click();
       await button(accounts, 'Refresh Links').click();
       await expect(accounts.locator('a[href$="' + id + '"]')).toBeVisible();
       if (provider === 'Discord') {
+        await expect(accounts).toContainText('Linked · ' + id);
         await expect(accounts.getByRole('link', { name: 'Manage Discord DMs for price alerts' }))
           .toHaveAttribute('href', '/wishlists?view=alerts');
       }
@@ -122,7 +146,7 @@ test('an administrator reviews proof sent from each provider before links appear
       await expect(accounts.locator('a[href$="' + id + '"]')).toHaveCount(0);
     }
   } finally {
-    // Restore both fixture accounts if a browser assertion failed part way through.
+    // Restore the requester's links if a browser assertion failed part way through.
     const { sessionId } = await (await page.request.get('/api/session')).json();
     const { connections } = await (await page.request.get('/api/profile')).json();
     for (const link of connections.links) {
@@ -134,9 +158,9 @@ test('an administrator reviews proof sent from each provider before links appear
       });
     }
     await context.close();
-    await second.close();
+    if (second !== context) await second.close();
   }
-});
+}
 
 for (const action of ['make all private and reselect Steam', 'uncheck sharing', 'clear the handle', 'edit the URL']) {
   test(`a disabled Discord field stays private after the member chooses to ${action}`, async ({ browser }) => {

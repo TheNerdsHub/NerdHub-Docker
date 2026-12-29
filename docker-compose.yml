@@ -27,6 +27,9 @@ services:
       Auth__TrustedProxy: ${APP_TRUSTED_PROXY:-}
       Auth__DiscordApiToken: ${NERDHUB_API_TOKEN:?Set a shared app and Discord API token}
       Auth__DataProtectionPath: /app/keys
+      Authentik__Token: ${AUTHENTIK_DIRECTORY_TOKEN:-}
+      Authentik__GroupId: ${AUTHENTIK_MEMBER_GROUP_ID:-}
+      Authentik__SubjectMode: ${AUTHENTIK_SUBJECT_MODE:-}
       ReleaseStatus__DiscordVersionUrl: http://discord:8081/version
       Community__Calendar: ${COMMUNITY_CALENDAR_URL:-}
       Community__FileShare: ${COMMUNITY_FILE_SHARE_URL:-}

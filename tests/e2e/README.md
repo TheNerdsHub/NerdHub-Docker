@@ -27,6 +27,15 @@ requests with its usual Steam paths and parameters to a local fixture server. Th
 cover NerdHub's behavior at the integration boundaries. Live provider behavior still
 requires staging credentials.
 
+The local Authentik directory spans two pages. `profile-assignments.spec.mjs`
+links a member before first sign-in via a Steam alt, checks the full group on
+login, reopens the primary with **Check Profile Links** after adding and removing
+an alt, and reviews a batch on a phone-sized screen. A second browser tab attaches
+an alt to a Steam-only primary during review and checks that the old preview is
+rejected. `api.spec.mjs` removes a user from the fixture directory between
+preview and save. `member-profiles.spec.mjs` covers optional member requests and an
+administrator approving their own links. None of the tests need a real token.
+
 The regular suite includes `add-game.spec.mjs`, `mod-suggestions.spec.mjs`,
 `quote-bulk.spec.mjs` and `discord-alerts.spec.mjs`. The private message checks
 replace Discord’s send operation and keep the API, consent checks, claims
@@ -37,10 +46,12 @@ To run one group while developing:
 
 ```sh
 ./tests/e2e/run.sh api.spec.mjs
+./tests/e2e/run.sh profile-assignments.spec.mjs member-profiles.spec.mjs
 ./tests/e2e/run.sh browser.spec.mjs
 ./tests/e2e/run.sh frontend-features.spec.mjs
 ./tests/e2e/run.sh quote-library.spec.mjs
 ./tests/e2e/run.sh member-profiles.spec.mjs
+./tests/e2e/run.sh privacy.spec.mjs bracket-identity.spec.mjs wishlist-identities.spec.mjs
 ./tests/e2e/run.sh discord.spec.mjs
 ./tests/e2e/run.sh --grep 'regional|currency|pricing'
 ```
@@ -104,9 +115,11 @@ The fixture IDs and image paths are synthetic. They cannot measure provider cove
 
 - Run `./tests/setup.sh` to exercise fresh setup, local builds, release updates, custom overrides, cancellation, redaction and rollback in a temporary directory. It calls Compose config without starting containers.
 - Run `./tests/release.sh` to check the paired release manifest, including rejection of mismatched build versions, project names and local image IDs. This uses a simulated registry and requires Bash and jq.
+- Run `./tests/vm-release.sh` to exercise the VM-only helper. It uses a synthetic Compose file environment and mocks the checkout, image pulls, service replacement, readiness and Discord registration.
 - Run `./tests/e2e/run.sh --quote-storage` to inspect raw MongoDB documents after an admin corrects dialogue, undoes an unrelated alias merge and the bot retries the same message. The same drill previews 3,301 shared quotes over 331 pages, replaces one speaker and verifies every stored correction, co-speaker and audit entry. An archived quote and a case mismatch stay untouched. The full suite runs these checks before the outage test.
-- Run `./tests/e2e/run.sh --restore-drill` to seed, dump and restore fixture databases between two temporary MongoDB processes with networking disabled outside the container. The drill checks records, archived quote visibility, speaker aliases, indexes, a stored cover and a pending Discord price digest. It compares message nonces, consent, delivery receipts and both sparse indexes after restore. It also exercises the dry run and repeated application of quote configuration cleanup and profile visibility rollback. The rollback check compares the restored handles, account mappings, verification history and unique ownership index. It never connects to a deployment.
+- Run `./tests/e2e/run.sh --restore-drill` to seed, dump and restore fixture databases between two temporary MongoDB processes with networking disabled outside the container. The drill checks records, archived quote visibility, speaker aliases, indexes, a stored cover and a pending Discord price digest. It compares message nonces, consent, delivery receipts and both sparse indexes after restore. It also exercises the dry run and repeated application of quote configuration cleanup and profile visibility rollback. The rollback check compares the restored handles, account mappings, verification history and unique ownership index. The bracket drill also checks a missing issuer, dry run, conflicting target, interrupted migration, unchanged browser picks and a repeated conversion. It never connects to a deployment.
 - Run `./tests/e2e/run.sh --catalog-benchmark` to compare the first catalog page, the same page without a count, and search across 5,057 titles with 0, 1 and 100 merges. The artifacts include timing samples and MongoDB execution plans. This benchmark runs separately from the regular suite.
+- Run `./tests/e2e/run.sh --member-benchmark` for an authenticated session with 5,000 additional reviewed titles, 15,000 conversations yielding 45,000 speaker placements and 50 wishlists with 2,000 games each. The fixture checks the first two pages of a party filter and grouped search, then saves a single target and checks that the inbox holds one alert. After at least 12 warm-up rounds and nine seconds, it records 21 samples per action in `member-benchmark.json`. Times include the local HTTP round trip and JSON parsing. Compare the same fixture and hardware with other heavy jobs idle. Only correctness affects pass or fail.
 - Run `./tests/e2e/run.sh --price-benchmark` to refresh 5,057 fixture records with one worker, simulated Steam and IsThereAnyDeal services, and eight prior offers per generated game. It counts requests, checks write acknowledgements and retries one mismatched currency. Inspect `prices.json` and the before/after memory snapshots. VmHWM is the lifetime peak resident size of the app process in KiB. It includes startup and interactive requests.
 - Run `./tests/e2e/run.sh responsive.spec.mjs` to capture the browser sweep and verify actions, widths, keyboard focus, orientation, and simulated zoom. See `layouts/` in the output. The light-theme zoom case uses the CSS viewport and device pixel ratio corresponding to 200% zoom.
 - Run `./tests/e2e/run.sh deployment.spec.mjs` to check the bot image in offline startup mode, deliberate version mismatch, recovery, image conversion and readiness. The full run includes these checks and separately stops its own MongoDB instance to test loss of readiness.
@@ -118,6 +131,15 @@ E2E_ARTIFACTS=test-results/contracts ./tests/e2e/run.sh api.spec.mjs contracts.s
 node tests/check-contracts.mjs test-results/contracts/contracts.json
 ```
 
-**End-to-end tests** in Actions runs the unit tests, isolated stack, contract checks and a one-round mobile smoke test with chosen refs. For private siblings set the Docker repository's `NERDHUB_CHECKOUT_TOKEN` to a token with read access to those repositories.
+To check the [feature wiki](https://github.com/TheNerdsHub/NerdHub-Docker/wiki) against the same build, run the following from the Docker checkout. Clone the wiki once or supply an existing wiki checkout with your edits.
+
+```sh
+git clone https://github.com/TheNerdsHub/NerdHub-Docker.wiki.git ../NerdHub-Docker.wiki
+node tests/check-wiki.mjs ../NerdHub-Docker.wiki test-results/contracts/openapi.json
+```
+
+The checker reads local files only. It checks the home page and sidebar, wiki links, images and alt text, repository paths, SvelteKit routes, slash commands and the API reference. Method permissions come from the backend’s endpoint tests. It recognizes the wiki’s current Markdown tables, inline links and paths in code spans. Verify external sites and the rendered layout separately. Use the same `E2E_*_CONTEXT` checkout paths as the test run.
+
+**End-to-end tests** in Actions runs the unit tests, isolated stack, contract checks, IGDB fixture, platform upgrade and a one-round mobile smoke test with chosen refs. It keeps artifacts in separate subdirectories of `test-results/ci/`. For private siblings set the Docker repository's `NERDHUB_CHECKOUT_TOKEN` to a token with read access to those repositories.
 
 **Publish the verified app and Discord release** sets `E2E_APP_VERSION` and `E2E_APP_ARCHIVE` for a full run. The runner saves `app.tar.gz`, `discord.tar.gz`, their `.image` ID files and `runtime.env` beside the specified app archive. A filtered run cannot export a release. The publish job checks the tested IDs and runtime pins before recording the two registry digests. See the [rollout guide](../../README.md#publishing-and-rollout).

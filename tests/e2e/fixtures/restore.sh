@@ -15,6 +15,7 @@ mongodump --port 27117 --archive="$data/recovery.gz" --gzip --quiet
 mongorestore --port 27118 --archive="$data/recovery.gz" --gzip --stopOnError --quiet \
    --nsInclude='NH-Games.*' --nsInclude='NH-Quotes.*'
 mongosh --quiet --port 27118 --file /drill/restore-verify.js
+bash /drill/restore-brackets.sh
 if [[ -f /maintenance/quote-categories.js ]]; then
     mongosh --quiet --port 27118 --file /maintenance/quote-categories.js
     mongosh --quiet --port 27118 --eval 'assert.deepStrictEqual(db.getSiblingDB("NH-Quotes").getCollection("quote-categories").countDocuments(), 2)'

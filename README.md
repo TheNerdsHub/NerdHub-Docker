@@ -1,5 +1,7 @@
 # NerdHub Deployment
 
+[Member guide](https://github.com/TheNerdsHub/NerdHub-Docker/wiki/Member-guide) · [Full feature wiki](https://github.com/TheNerdsHub/NerdHub-Docker/wiki) · [Cross-repository review and measurements](docs/code-review-2026-12-29.md) · [Development notes for agents](AGENTS.md)
+
 Compose runs the unified ASP.NET Core and SvelteKit app, the Discord gateway bot, MongoDB, and imgproxy. Only the app publishes a host port. The browser uses same-origin `/api` requests, and the bot uses `http://app:8080` on the Compose network.
 
 ## Fresh Production Install
@@ -48,6 +50,9 @@ Compose with `--env-file`.
 | `OIDC_ADMIN_SUBJECT` | OIDC subject allowed to administer NerdHub. Optional. |
 | `OIDC_ADMIN_GROUP` | Exact group name allowed to administer NerdHub. For authentik, use `nerdhub-admins` and include the `groups` claim in the ID token. Optional. |
 | `OIDC_PROFILE_SETTINGS_URL` | Optional HTTPS page for **Change Picture** on signed-in profiles. For authentik, use the user settings URL, e.g. `"https://auth.example.org/if/user/#/settings"`. Leave blank to hide the link. |
+| `AUTHENTIK_DIRECTORY_TOKEN` | Optional read-only Authentik service account API token for [linking members before their first sign-in](#authentik-member-list). Only the app receives it. |
+| `AUTHENTIK_MEMBER_GROUP_ID` | UUID of the Authentik group whose active direct members should appear in **Link Profiles**. Required with the directory token. |
+| `AUTHENTIK_SUBJECT_MODE` | Match the NerdHub OIDC provider’s subject mode. Blank uses `hashed_user_id`. Also supports `user_id` and `user_uuid`. |
 | `APP_TRUSTED_PROXY` | Address of the reverse proxy whose forwarded headers the app trusts. Optional. |
 | `COMMUNITY_CALENDAR_URL`, `COMMUNITY_FILE_SHARE_URL`, `COMMUNITY_KNOWLEDGE_BASE_URL`, `COMMUNITY_BRACKET_MAKER_URL` | Optional home-page links. |
 
@@ -116,6 +121,31 @@ settings are ignored. Remove them from your environment file. Configure OIDC bef
 upgrading if you need restricted access. Re-register Discord commands in their
 original scope to remove the retired `/link-steam` command.
 
+### Authentik member list
+
+With OIDC enabled, a single signed-in administrator can link existing Steam and
+Discord mappings to people who have signed in to NerdHub, including themselves.
+Use **Admin → Accounts → Link Profiles**. To include people before their first
+sign-in, configure the optional Authentik directory.
+
+1. Create a dedicated [Authentik service account and API token](https://docs.goauthentik.io/users-sources/user/account-types/service-accounts/#create-an-api-token).
+   Use the **API Token** intent. Assign a [role](https://docs.goauthentik.io/users-sources/access-control/permissions)
+   with **Can view user** on the users to include. Extend those object permissions
+   as new people join. No administrative role or write permission is needed.
+   The app calls `/api/v3/core/users/` on the HTTPS origin of `OIDC_AUTHORITY`.
+2. In the deployment’s private `.env`, set `AUTHENTIK_DIRECTORY_TOKEN` to that API token.
+   Keep `OIDC_CLIENT_SECRET` separate. Set `AUTHENTIK_MEMBER_GROUP_ID` to the member
+   group’s UUID. Membership here grants no admin access. Keep `OIDC_ADMIN_GROUP`
+   for administrators only.
+3. Match `AUTHENTIK_SUBJECT_MODE` to the NerdHub provider’s subject mode in
+   Authentik so each link applies to the same identity the member uses to sign in.
+   For unsupported modes, leave all three directory settings blank and use the sign-in list.
+4. Run `docker compose config --quiet`, then `docker compose up -d --no-deps app`.
+   Open [Link Profiles](https://github.com/TheNerdsHub/NerdHub-Docker/wiki/Link-member-accounts)
+   and check the selected accounts before saving. The directory lists active
+   people who belong directly to the selected group. Membership through a
+   nested group alone does not qualify.
+
 ## Local Build
 
 Keep the four NerdHub checkouts side by side, with their usual repository names. With Docker Compose and Buildx installed, run setup in a local checkout. The override tags the builds as `nerdhub-app:local` and `nerdhub-discord:local`. A normal stack starts a real Discord client. Use the isolated tests below for development with fixtures.
@@ -129,6 +159,15 @@ The app defaults to `http://127.0.0.1:9004`. The app container uses secure login
 
 ## Existing Deployment
 
+**Check saved predictions before upgrading.** For sites that have used sign-in, read the
+[bracket upgrade and rollback guide](https://github.com/TheNerdsHub/NerdHub-Docker/wiki/Operations-and-recovery#check-saved-bracket-picks)
+and the matching Backend checkout’s `docs/bracket-identity.md`. Run the
+[read-only inventory](maintenance/bracket-identity.js) with an authorized `mongosh`
+connection. Stop all old writers before enabling new ones, including on a site with zero
+legacy sheets. If older picks exist, confirm the exact historical issuer for all sheets
+before applying any conversion. When the original provider is uncertain, preserve the
+records. Those boards keep their standings and pause signed-in picks.
+
 1. Keep the Compose project name, `mongo-data` and `app-keys`. Verify a backup of both `NH-Games` and `NH-Quotes` and check the [game ID prerequisites](https://github.com/TheNerdsHub/NerdHub-Backend#game-identity). The [restore drill](tests/e2e/README.md) exercises disposable data. Test your own recovery separately.
 2. Check MongoDB compatibility with your volume before changing major versions. Keep existing credentials.
 3. Run `./setup.sh` for configuration changes. Blank answers preserve existing settings. Remove any explicit image overrides from `.env` to return to defaults.
@@ -138,7 +177,10 @@ The app defaults to `http://127.0.0.1:9004`. The app container uses secure login
 
 ### Profile links and rollback
 
-With OIDC enabled, members can request verification for Steam and Discord. Review these requests in **Admin → Accounts → Review Profile Links**. Sign-in claims supply suggestions only. Display handles stay private until a member shares a platform with everyone signed in to the installation. See [account verification and recovery](https://github.com/TheNerdsHub/NerdHub-Backend/blob/main/docs/account-linking.md).
+With OIDC enabled, one administrator can [link profiles directly](#authentik-member-list)
+or approve requests, including their own, in **Admin → Accounts → Review Profile Links**.
+No verification code is needed. Display handles stay private until a member shares a
+platform with everyone signed in to the installation. See [account linking and recovery](https://github.com/TheNerdsHub/NerdHub-Backend/blob/main/docs/account-linking.md).
 
 Before reverting to a version without sharing, follow the recovery guide, pause writers and verify backups. [Profile rollback](maintenance/profile-rollback.js) defaults to a read-only count and can remove visibility flags while retaining handles, ownership records and audit history. The [restore drill](tests/e2e/README.md) checks this procedure.
 
@@ -152,13 +194,12 @@ The app selects the newest monitoring configuration per server. If older install
 
 The app persists its login encryption keys in `app-keys` and update jobs in MongoDB.
 
-Set any of the optional `COMMUNITY_*_URL` variables in `stack.env` to show those home-page links.
+Set optional `COMMUNITY_*_URL` variables in the deployment `.env` to show those home-page links. Signed-in members also see the shared Member Guide.
 
 Set `NERDHUB_PUBLIC_URL` in your Compose environment to the address members use to open
 NerdHub, such as `https://hub.example.org`, without an `/api` suffix. The Discord bot
 uses it for `/randomgame`, `/getgame`, `/bracket status` and the public endpoint in
-`/check-health`. Requests still use the internal Compose address. With no public URL,
-game titles fall back to Steam when available and health checks omit the internal address.
+`/check-health`. Requests still use the internal Compose address. Leave this optional value blank to use Steam links where available and omit the public health address. A configured base must use HTTP or HTTPS with no credentials, query or fragment.
 See [Discord command and voice permissions](https://github.com/TheNerdsHub/NerdHub-Discord#commands-and-minimum-permissions)
 for channel-level setup.
 
@@ -178,9 +219,9 @@ their targets in **Wishlists → Price Alerts**. Switching currency requires new
 
 ### Private Discord price alerts
 
-With OIDC enabled, members can opt in under **Wishlists → Price Alerts** after
-verifying their Discord account in **My Profile**. The website keeps the latest
-100 matches. The bot sends only new matches to the verified account.
+With OIDC enabled, members with a linked Discord account can opt in under
+**Wishlists → Price Alerts**. The website keeps the latest 100 matches.
+The bot sends only new matches to the linked account.
 **Send Discord DMs** is off by default. Disconnecting or revoking the link stops
 DM delivery. No new slash command or Discord intent is required.
 
@@ -194,7 +235,9 @@ deliveries. A backup can predate an opt-out or a successful delivery.
 
 Run `./tests/e2e/run.sh` from this repository to exercise every API operation, Chromium user
 flows, and compiled Discord handlers against a disposable stack. See the
-[test suite guide](tests/e2e/README.md) for prerequisites, filtered runs, and reports.
+[test suite guide](tests/e2e/README.md) for prerequisites, filtered runs and reports.
+Use `./tests/e2e/run.sh --member-benchmark` to measure party filters, grouped quote
+searches and saving one price target against large disposable collections.
 
 ## Mobile Catalog Benchmark
 
@@ -209,9 +252,13 @@ Discord bot. A green check marks **Up to Date** and a red X marks **Update Avail
 versions for five minutes. The app reads the deployed Discord version on the
 Compose network.
 
-**Publish the verified app and Discord release** runs on pushes to `main` in this repository. Backend, Frontend and Discord can dispatch it after their checks pass. Configure `NERDHUB_RELEASE_TOKEN` with Actions write access to NerdHub-Docker in each source repository for that dispatch. For private checkouts, give NerdHub-Docker a read-only `NERDHUB_CHECKOUT_TOKEN` for all three repos. Grant this workflow repository write access to **both** GHCR packages, including an existing `nerdhub-discord` package, and allow its release job to create tags and releases.
+**Publish the verified app and Discord release** runs on pushes to `main` in this repository. Backend, Frontend and Discord can dispatch it after their checks pass on a main-branch push. Each pins its own tested commit. The other source repositories default to `main`. Configure `NERDHUB_RELEASE_TOKEN` with Actions write access to NerdHub-Docker in each source repository for that dispatch. For private checkouts, give NerdHub-Docker a read-only `NERDHUB_CHECKOUT_TOKEN` for all three repos. Grant this workflow repository write access to **both** GHCR packages, including an existing `nerdhub-discord` package, and allow its release job to create tags and releases.
 
-A manual run from the Docker `main` branch accepts `backend_ref`, `frontend_ref` and `discord_ref`. Defaults are `main`. The workflow records the resolved commits and a Central Time version such as `vYYYY.MM.DD.HHMMSS-<run-id>.<attempt>`. The full stack, recovery drill, client contract checks and mobile smoke test must pass. The release job loads both tested archives, verifies both local IDs, test run names and embedded versions before pushing them under the same version. The annotated Git tag and GitHub release asset `release.env` record their registry digests and runtime pins. The promotion workflow updates the two convenience `latest` tags.
+**Coordinate the first release of these changes.** The new test suite expects the matching app and bot contracts. Run **End-to-end tests** from the updated Docker revision with all three proposed source commits. Make sure the Docker publisher accepts `require_current` before turning on the new source dispatches. For this transition, hold automatic publication while merging the coordinated changes if needed. Confirm the first published pair records all three intended revisions and the correct Docker commit.
+
+Automatic releases queue behind one another. Just before publishing, the workflow checks all four tested commits against their current `main` branches. If a branch has moved, it skips the release and promotion. A lookup failure stops the workflow. For an intentional release of earlier revisions, use the manual workflow and leave `require_current` unchecked.
+
+A manual run from the Docker `main` branch accepts `backend_ref`, `frontend_ref` and `discord_ref`. Defaults are `main`. The workflow records the resolved commits and a Central Time version such as `vYYYY.MM.DD.HHMMSS-<run-id>.<attempt>`. The full stack, recovery drill, client contract checks, fixture IGDB checks, platform upgrade and mobile smoke test must pass. Only the full test run can export release images. The release job loads both tested archives, verifies both local IDs, test run names and embedded versions before pushing them under the same version. The annotated Git tag and GitHub release asset `release.env` record their registry digests and runtime pins. The promotion workflow updates the two convenience `latest` tags.
 
 For a server rollback, apply the previous release file using the existing deployment steps, check compatibility with your data, and keep your current database pin. You can also recover the previous configuration from `.env.previous` after reviewing intervening changes. To move the convenience tags, run **Promote a tested release pair** with the earlier release tag. A digest-pinned deployment stays on its selected release until its configuration changes.
 
@@ -219,3 +266,21 @@ The standalone `ghcr.io/thenerdshub/nerdhub-backend` and
 `ghcr.io/thenerdshub/nerdhub-frontend` packages are deprecated. Migrate existing
 deployments to `ghcr.io/thenerdshub/nerdhub-app` using the
 [deployment steps](#existing-deployment).
+
+### VM-specific helper
+
+[nerdhub-app-action](maintenance/nerdhub-app-action) assumes the original VM checkout,
+Compose project and loopback port. Its installed copy at
+`/usr/local/sbin/nerdhub-app-action` is separate from the checkout. Review and
+update that copy before relying on the new preflight. The `status` action only
+checks readiness.
+
+Use `deploy` there only when the app publishes `127.0.0.1:9004` to port 8080,
+both app and bot track the default `latest` images
+and the server already uses global Discord commands. Set
+`DISCORD_COMMAND_SCOPE=global` in that VM’s `.env`, leave `DISCORD_GUILD_ID`
+unset and avoid shell overrides for scope, images, app port or bind address. The helper checks the
+effective Compose settings before and after updating the checkout and rejects
+mismatched releases before replacing services. Use the regular Compose procedure
+for pinned images or server-specific command registration. The scope setting
+applies only to this helper.

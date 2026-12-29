@@ -187,7 +187,7 @@ test('an ownership conflict refreshes the displayed account and keeps the draft 
   await form.getByLabel('Platform', { exact: true }).fill('Arcade');
   await submit.click();
   await expect(page.getByRole('alert')).toContainText('Your account changed.');
-  await expect(form).toContainText('Verified Player from your verified Steam account');
+  await expect(form).toContainText('Verified Player from your linked Steam account');
   await expect(form.getByLabel('Game Title')).toHaveValue('Ownership draft');
   expect(sent).toEqual([expect.stringContaining('a'.repeat(64))]);
   await submit.click();

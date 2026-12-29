@@ -47,7 +47,11 @@ permissions:
 jobs:
   suite:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
+    env:
+      E2E_BACKEND_CONTEXT: source-backend
+      E2E_FRONTEND_CONTEXT: source-frontend
+      E2E_DISCORD_CONTEXT: source-discord
     outputs:
       image_tag: ${{ steps.version.outputs.image_tag }}
       source_commits: ${{ steps.version.outputs.source_commits }}
@@ -84,6 +88,7 @@ jobs:
         run: |
           ./tests/setup.sh
           ./tests/release.sh
+          ./tests/vm-release.sh
       - name: Run backend tests
         run: dotnet test source-backend/NerdHub-Backend.sln --configuration Release
       - uses: actions/setup-node@v5
@@ -109,33 +114,32 @@ jobs:
         if: inputs.export_image
         id: version
         run: |
-          backend_commit=$(git -C source-backend rev-parse HEAD)
-          frontend_commit=$(git -C source-frontend rev-parse HEAD)
-          discord_commit=$(git -C source-discord rev-parse HEAD)
+          backend_commit=$(git -C "$E2E_BACKEND_CONTEXT" rev-parse HEAD)
+          frontend_commit=$(git -C "$E2E_FRONTEND_CONTEXT" rev-parse HEAD)
+          discord_commit=$(git -C "$E2E_DISCORD_CONTEXT" rev-parse HEAD)
           timestamp=$(TZ=America/Chicago date +'%Y.%m.%d.%H%M%S')
           tag="v$timestamp-$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
           echo "image_tag=$tag" >> "$GITHUB_OUTPUT"
           printf 'source_commits=Backend %s, Frontend %s, Discord %s\n' \
             "$backend_commit" "$frontend_commit" "$discord_commit" >> "$GITHUB_OUTPUT"
           echo "E2E_APP_VERSION=$tag" >> "$GITHUB_ENV"
-          echo "E2E_APP_ARCHIVE=$RUNNER_TEMP/nerdhub-release/app.tar.gz" >> "$GITHUB_ENV"
       - name: Run the isolated test stack
         env:
-          E2E_BACKEND_CONTEXT: source-backend
-          E2E_FRONTEND_CONTEXT: source-frontend
-          E2E_DISCORD_CONTEXT: source-discord
-          E2E_ARTIFACTS: test-results/ci
+          E2E_ARTIFACTS: test-results/ci/full
+          E2E_APP_ARCHIVE: ${{ inputs.export_image && format('{0}/nerdhub-release/app.tar.gz', runner.temp) || '' }}
         run: ./tests/e2e/run.sh
       - name: Check live fixture data against both TypeScript clients
+        run: node tests/check-contracts.mjs test-results/ci/full/contracts.json
+      - name: Check IGDB artwork with the fixture provider
         env:
-          E2E_FRONTEND_CONTEXT: source-frontend
-          E2E_DISCORD_CONTEXT: source-discord
-        run: node tests/check-contracts.mjs test-results/ci/contracts.json
+          E2E_ARTIFACTS: test-results/ci/igdb
+        run: ./tests/e2e/run.sh --igdb
+      - name: Check platform registry migration, restart and upgrade
+        env:
+          E2E_ARTIFACTS: test-results/ci/platform-upgrade
+        run: ./tests/e2e/run.sh --platform-upgrade
       - name: Check mobile catalog, search and Back navigation
         env:
-          E2E_BACKEND_CONTEXT: source-backend
-          E2E_FRONTEND_CONTEXT: source-frontend
-          E2E_DISCORD_CONTEXT: source-discord
           E2E_ARTIFACTS: test-results/ci/mobile
           BENCH_RUNS: 1
         run: ./tests/mobile-benchmark/run.sh

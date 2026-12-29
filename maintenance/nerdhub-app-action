@@ -1,5 +1,8 @@
 #!/bin/sh
-# Installed as /usr/local/sbin/nerdhub-app-action on the NerdHub VM.
+# Installed as /usr/local/sbin/nerdhub-app-action on the NerdHub VM only.
+# This host tracks the latest image pair and refreshes existing global commands.
+# Set DISCORD_COMMAND_SCOPE=global in the VM .env to opt in. Use the normal
+# Compose rollout for pinned images or server-only command registration.
 set -eu
 export PATH=/usr/bin:/bin
 exec </dev/null
@@ -7,9 +10,39 @@ cd /home/poadmin/NerdHub-Docker
 
 compose() {
     env -i HOME=/home/poadmin PATH=/usr/bin:/bin \
-        APP_IMAGE=ghcr.io/thenerdshub/nerdhub-app:latest \
-        DISCORD_IMAGE=ghcr.io/thenerdshub/nerdhub-discord:latest \
         docker compose -p nerdhub-docker --env-file .env -f docker-compose.yml "$@"
+}
+
+deployment_config() {
+    # Resolve .env with Compose itself. These labels exist only for validation.
+    compose -f - config --format json <<'YAML'
+services:
+  discord:
+    labels:
+      nerdhub.vm.command-scope: "${DISCORD_COMMAND_SCOPE:-}"
+      nerdhub.vm.guild-id: "${DISCORD_GUILD_ID:-}"
+YAML
+}
+
+check_deployment() {
+    # Never print the rendered configuration. It contains private credentials.
+    deployment_config | python3 -I -c '
+import json, sys
+try:
+    services = json.load(sys.stdin)["services"]
+    for component in ("app", "discord"):
+        if services[component]["image"] != f"ghcr.io/thenerdshub/nerdhub-{component}:latest":
+            sys.exit(f"This VM helper requires the latest {component} image. Use Compose for pinned or custom images.")
+    ports = services["app"].get("ports", [])
+    if not any(port.get("host_ip") == "127.0.0.1" and str(port.get("published")) == "9004"
+               and port.get("target") == 8080 and port.get("protocol", "tcp") == "tcp" for port in ports):
+        sys.exit("This VM checks readiness at 127.0.0.1:9004. Use Compose for another app binding.")
+    labels = services["discord"]["labels"]
+    if labels["nerdhub.vm.command-scope"] != "global" or labels["nerdhub.vm.guild-id"]:
+        sys.exit("This VM helper requires DISCORD_COMMAND_SCOPE=global and no DISCORD_GUILD_ID in .env. Register server-only commands separately.")
+except (ValueError, KeyError, TypeError):
+    sys.exit("Unable to validate the VM deployment configuration.")
+'
 }
 
 ready() {
@@ -39,7 +72,8 @@ try {
     const app = await api.get(Routes.oauth2CurrentApplication());
     const current = await api.get(Routes.applicationCommands(app.id));
     if (!current.some(command => command.name === "sharedgame")) {
-        throw new Error("Existing global command registration is missing");
+        console.error("Missing existing global /sharedgame command. Check the registration scope before deploying.");
+        process.exit(1);
     }
     execFileSync(process.execPath, ["dist/deploy-commands.js", app.id], { stdio: "ignore" });
     const registered = await api.get(Routes.applicationCommands(app.id));
@@ -59,11 +93,18 @@ case "${1:-}" in
         ready
         ;;
     deploy)
+        [ "$#" -eq 1 ] || { echo 'This VM deploy accepts no arguments and supports global commands only.' >&2; exit 2; }
+        if [ -n "${APP_IMAGE:-}${APP_BIND:-}${APP_PORT:-}${DISCORD_IMAGE:-}${DISCORD_COMMAND_SCOPE:-}${DISCORD_GUILD_ID:-}" ]; then
+            echo 'Use the VM .env for images, port and Discord scope settings. Shell overrides are unsupported.' >&2
+            exit 1
+        fi
         exec 9</usr/local/sbin/nerdhub-app-action
         flock -n 9 || { echo 'Deploy already running.' >&2; exit 1; }
 
+        check_deployment
         env -i HOME=/home/poadmin PATH=/usr/bin:/bin GIT_TERMINAL_PROMPT=0 git pull --ff-only
-        compose config --quiet
+        # Recheck in case the updated Compose file changed image defaults.
+        check_deployment
         compose pull app discord
         app_version=$(image_version app)
         bot_version=$(image_version discord)
