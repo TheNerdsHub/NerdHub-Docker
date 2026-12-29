@@ -150,6 +150,70 @@ test('a later planner page flags both an unavailable pick and a changed pick bef
 });
 
 for (const width of [375, 1280]) {
+  test(`Manage Games restores its scroll panel, moved titles and later pages at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 667 });
+    const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+    const name = 'Local fixture 36 return ' + width;
+    const created = await page.request.post('/api/Games/manual', {
+      headers, multipart: { Name: name, Platform: 'Windows' },
+    });
+    await expect(created).toBeOK();
+    const { id, editRevision } = await created.json();
+    try {
+      await page.goto('/admin?section=games&tool=manage');
+      const search = page.getByLabel('Game Name or App ID');
+      const results = page.locator('.manage > ul');
+      const offset = () => results.evaluate(list => list.scrollTop);
+      const result = title => results.getByRole('link', { name: title, exact: true });
+      const back = page.getByRole('link', { name: 'Back to Manage Games' });
+      await search.fill('Local fixture');
+      await page.getByRole('button', { name: 'Search Catalog' }).click();
+      const original = result(name);
+      const y = await center(original);
+      const top = await offset();
+      expect(top).toBeGreaterThan(0);
+      await original.click();
+      await back.click();
+      await expectReturn(page, original, y);
+      expect(Math.abs(await offset() - top)).toBeLessThan(3);
+
+      // An edit can move the same game out of the old scroll window.
+      const renamed = 'Local fixture 01 renamed ' + width;
+      await original.click();
+      await expect(back).toBeVisible();
+      await expect(await page.request.post(`/api/Games/by-id/${id}/title`, {
+        headers, data: { name: renamed, expectedRevision: editRevision },
+      })).toBeOK();
+      await page.goBack();
+      await expect(result(renamed)).toBeFocused();
+      await expect(result(renamed)).toBeInViewport();
+      expect(await offset()).toBeLessThan(top);
+      await expect(original).toHaveCount(0);
+
+      // When the title stops matching, keep the search, not the stale row.
+      await result(renamed).click();
+      await expect(back).toBeVisible();
+      await expect(await page.request.post(`/api/Games/by-id/${id}/title`, {
+        headers, data: { name: 'Outside the query ' + width, expectedRevision: editRevision + 1 },
+      })).toBeOK();
+      await back.click();
+      await expect(search).toBeFocused();
+      await expect(search).toHaveValue('Local fixture');
+      await expect(result(renamed)).toHaveCount(0);
+
+      await page.locator('.manage').getByRole('button', { name: 'Next' }).click();
+      const later = result('Local fixture 50');
+      const secondY = await center(later);
+      await later.click();
+      await back.click();
+      await expectReturn(page, later, secondY);
+      await expect(page.locator('.manage')).toContainText('Page 2');
+      await expect(search).toHaveValue('Local fixture');
+    } finally {
+      await expect(await page.request.delete('/api/Games/by-id/' + id, { headers })).toBeOK();
+    }
+  });
+
   test(`Party Play status, Windows-only matches and mod restrictions survive Back at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 667 });
     const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
@@ -343,15 +407,24 @@ for (const width of [375, 1280]) {
   });
 }
 
-test('Manage Games re-runs the query and restores focus on Back', async ({ page }) => {
+test('Manage Games returns to current results when edits remove the entire last page', async ({ page }) => {
   await signIn(page, 'admin');
   await page.goto('/admin?section=games&tool=manage');
   const search = page.getByLabel('Game Name or App ID');
-  await search.fill('Fixture Alpha');
+  await search.fill('Local fixture');
   await page.getByRole('button', { name: 'Search Catalog' }).click();
-  const result = page.getByRole('link', { name: 'Fixture Alpha' });
-  await result.click();
+  await page.locator('.manage').getByRole('button', { name: 'Next' }).click();
+  await page.getByRole('link', { name: 'Local fixture 50' }).click();
+  await page.route('**/api/catalog?*', async route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('search') !== 'Local fixture') return route.continue();
+    const items = query.get('page') === '1' ? (await (await route.fetch()).json()).items : [];
+    await route.fulfill({ json: { items, hasMore: false, total: null } });
+  });
   await page.getByRole('link', { name: 'Back to Manage Games' }).click();
-  await expect(search).toHaveValue('Fixture Alpha');
-  await expect(result).toBeFocused();
+  await expect(search).toHaveValue('Local fixture');
+  await expect(search).toBeFocused();
+  await expect(page.getByText('Results changed. Showing the first page.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Local fixture 00' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Local fixture 50' })).toHaveCount(0);
 });
