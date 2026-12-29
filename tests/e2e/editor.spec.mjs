@@ -131,9 +131,13 @@ test('editing a merged sibling requires its current root, and undo keeps both ed
     try {
       const edition = await draft(left.id);
       expect(edition).toMatchObject({ rootId: right.id, edition: { id: left.id, name: left.name } });
-      const change = { expectedRevision: edition.edition.editRevision, name: 'Aurora Special Reissue', header: upload };
+      const change = { expectedRevision: edition.edition.editRevision, name: 'Aurora Special Reissue', header: upload,
+        searchAliases: ['Polar twins', 'Polar twins DX'] };
       await write(left.id, change, 409);
       await write(left.id, { ...change, expectedRootId: right.id });
+      await write(right.id, { expectedRevision: right.editRevision, searchAliases: ['Polar twins'] });
+      expect(await read('/api/catalog?search=polar+twins')).toMatchObject({ total: 1, items: [{ id: right.id }] });
+      expect(await read('/api/catalog?search=twins+dx')).toMatchObject({ total: 1, items: [{ id: right.id }] });
       expect((await draft(right.id)).edition).toMatchObject({ name: right.name, headerImage: null });
       expect((await draft(left.id)).edition.name).toBe(change.name);
       await page.goto('/games/' + left.id);
@@ -160,6 +164,7 @@ test('editing a merged sibling requires its current root, and undo keeps both ed
       await post(api + '/undo-merge', { expectedRevision: history.revision, revision: history.items[0].revision });
     }
     const restored = await draft(left.id);
+    expect((await read('/api/catalog?search=polar+twins')).total).toBe(2);
     expect(restored).toMatchObject({ rootId: left.id, edition: { name: 'Aurora Special Reissue', headerImage: expect.stringMatching(/cover/) } });
     expect((await draft(right.id)).edition).toMatchObject({ name: right.name, headerImage: null });
     await write(left.id, { expectedRevision: restored.edition.editRevision, name: 'Old root', expectedRootId: right.id }, 409);

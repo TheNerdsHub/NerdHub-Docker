@@ -219,7 +219,7 @@ const gameNames = {
   200: 'Fixture Alpha', 201: 'Fixture Alpine', 202: 'Fixture Free',
   203: 'Fixture Unpriced', 205: 'Fixture Blocklisted', 206: 'Fixture Imported',
   780101: 'ZZ Pending Metadata First', 780102: 'ZZ Pending Metadata Second',
-  780105: 'Aurora Editor Deluxe',
+  550: 'Left 4 Dead 2', 780105: 'Aurora Editor Deluxe',
 };
 
 function steamStore(response, url) {
@@ -245,7 +245,7 @@ function steamStore(response, url) {
     };
     if (filter) return [id, { success: true, data: priced ? { price_overview: price } : [] }];
     const data = {
-      ...(id === 780105 ? { type: 'game' } : {}),
+      ...(id === 550 || id === 780105 ? { type: 'game' } : {}),
       steam_appid: id, name: gameNames[id], header_image: 'https://app.nerdhub.test:8443/TheNerdsStill.png',
       short_description: 'Metadata from the Steam fixture.',
       is_free: id === 202, platforms: { windows: true, linux: id === 200 },
