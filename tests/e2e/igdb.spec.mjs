@@ -284,6 +284,9 @@ test('an admin compares artwork, restores each slot and reviews an exact IGDB re
   await expect(review).toContainText('Polaris · IGDB 970100');
   await expect(review).toContainText('Current edition · Art sample 13 · IGDB 970012');
   await expect(review.getByAltText('Proposed provider header')).toHaveAttribute('src', cdn + 't_720p/ar970100.jpg');
+  await expect(review.getByAltText('Proposed provider header')).toHaveCSS('object-fit', 'cover');
+  await expect(review.getByAltText('Proposed provider portrait')).toHaveAttribute('src', cdn + 't_cover_big/co970100.jpg');
+  await expect(review.getByAltText('Proposed provider portrait')).toHaveCSS('object-fit', 'contain');
   await snap(review, 'igdb-review-phone');
   expect(await draft(id)).toEqual(before);
   await review.getByRole('button', { name: 'Confirm IGDB Match' }).click();

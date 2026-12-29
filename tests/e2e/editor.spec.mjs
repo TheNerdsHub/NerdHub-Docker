@@ -136,6 +136,25 @@ test('editing a merged sibling requires its current root, and undo keeps both ed
       await write(left.id, { ...change, expectedRootId: right.id });
       expect((await draft(right.id)).edition).toMatchObject({ name: right.name, headerImage: null });
       expect((await draft(left.id)).edition.name).toBe(change.name);
+      await page.goto('/games/' + left.id);
+      await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
+      const form = page.getByRole('region', { name: 'Edit Game Details' });
+      const selection = form.getByLabel('Edition to Edit');
+      const title = form.getByLabel('Game Title', { exact: true });
+      await expect(selection).toHaveValue(left.id);
+      await expect(title).toHaveValue(change.name);
+      await title.fill('Unsaved sibling');
+      page.once('dialog', dialog => dialog.dismiss());
+      await selection.selectOption(right.id);
+      await expect(selection).toHaveValue(left.id);
+      await expect(title).toHaveValue('Unsaved sibling');
+      page.once('dialog', dialog => dialog.accept());
+      await selection.selectOption(right.id);
+      await expect(title).toHaveValue(right.name);
+      await selection.selectOption(left.id);
+      await expect(title).toHaveValue(change.name);
+      await form.getByRole('button', { name: 'Edit Party Play' }).click();
+      await expect(page.getByLabel('Edition to Review')).toHaveValue(left.id);
     } finally {
       const history = await read(api + '/merge-history');
       await post(api + '/undo-merge', { expectedRevision: history.revision, revision: history.items[0].revision });
