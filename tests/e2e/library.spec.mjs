@@ -38,7 +38,7 @@ test('dropdowns support keyboard, direct links, member access and mobile navigat
   await expect(nav.getByRole('button', { name: 'Profile Menu' })).toHaveCount(0);
   const games = nav.getByRole('button', { name: 'Games Menu' });
   await games.press('ArrowDown');
-  await expect(nav.getByRole('link')).toHaveText(['Games', 'Schedule Game Night', 'Wishlists', 'Brackets', 'Quotes', 'Profile']);
+  await expect(nav.getByRole('link')).toHaveText(['Games', 'Schedule Game Night', 'Wishlists', 'Brackets', 'Add Game', 'Quotes', 'Profile']);
   await expect(nav.getByRole('link', { name: 'Schedule Game Night' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(games).toBeFocused();
