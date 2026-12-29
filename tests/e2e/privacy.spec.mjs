@@ -35,7 +35,7 @@ test('losing the cookie clears player data on focus and Back', async ({ page, co
   await page.goto('/game-night');
   await expect(page.getByLabel('First fixture player')).toBeVisible();
   await context.clearCookies();
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await Promise.all([page.waitForEvent('load'), page.evaluate(() => window.dispatchEvent(new Event('focus')))]);
   await expect(page.getByRole('heading', { name: 'Sign In to Continue' })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(app + '/games/200');
