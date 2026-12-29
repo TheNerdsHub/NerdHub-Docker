@@ -71,6 +71,7 @@ test('quote archive restores stored facets and groups the results', async ({ pag
 });
 
 test('clipboard actions and edits to identity mappings work from the owner menu', async ({ page }) => {
+  await signIn(page, 'member');
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => { window.testClipboard = text; } } });
   });

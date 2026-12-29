@@ -47,7 +47,7 @@ export async function signIn(page, role) {
   await page.getByRole('button', { name: `Sign in as ${role}` }).click();
   await expect(page).toHaveURL(`${app}/`);
   // Let the layout establish the antiforgery cookie before requesting a token for API calls.
-  await expect(page.locator('#site-nav button').filter({ hasText: /^Sign Out$/ })).toBeAttached();
+  await expect(page.locator('#site-nav a[href="/profile"]')).toBeAttached();
   const session = await page.request.get('/api/session');
   await expect(session).toBeOK();
   const profile = await session.json();

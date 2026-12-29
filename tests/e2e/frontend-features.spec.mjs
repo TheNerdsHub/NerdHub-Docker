@@ -248,6 +248,7 @@ test('mobile navigation opens the filter sheet, restores filters, and toggles th
 });
 
 test('game details show requirements, storefront links and expandable playtime, and owner links filter the library', async ({ page }) => {
+  await signIn(page, 'member');
   await page.goto('/games/200');
   await expect(page.getByRole('heading', { name: 'Fixture Alpha' })).toBeVisible();
   await expect(page.getByText('Fixture campaign overview')).toBeVisible();

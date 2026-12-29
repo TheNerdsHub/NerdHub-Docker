@@ -136,6 +136,7 @@ test('wide desktop pages align their header and content at both edges', async ({
 });
 
 test('owner and shared facet triggers retain highlight after close, Back, reload and reset', async ({ page }) => {
+  await signIn(page, 'member');
   await page.goto('/games?page=1');
   await expect(page.locator('.games-grid .game-card')).toHaveCount(48);
   for (const [width, height, columns] of sizes) {

@@ -163,13 +163,17 @@ test.describe('Every registered HTTP endpoint', () => {
     try {
       expect(game).toMatchObject({ appid: null, platformName: 'Arcade', totalPlaytimeMinutes: 135 });
       expect(other.id).not.toBe(game.id);
-      expect((await get('anon', '/api/catalog', {
+      expect((await get('member', '/api/catalog', {
         params: { search: 'Manual arcade fixture', hideNoPrice: true, multiOwner: true, owners: firstSteamId },
       })).items).toContainEqual(expect.objectContaining({ id: game.id, manualOwnerNames: ['Local player'] }));
-      expect(await get('anon', detail, { path })).toMatchObject({
+      expect(await get('member', detail, { path })).toMatchObject({
         id: game.id, manualOwners: [{ name: 'Local player', playtimeMinutes: 45 }],
         ownerPlatforms: { [firstSteamId]: ['Arcade'] },
       });
+      const publicDetail = await get('anon', detail, { path });
+      expect(publicDetail.ownerCount).toBe(2);
+      expect(JSON.stringify(publicDetail)).not.toMatch(/Local player|76561198000000001|manualOwners|ownerPlatforms/i);
+      expect((await get('anon', detail, { path: { id: other.id } })).ownerCount).toBe(0);
       const image = await call('anon', 'GET', cover, 200, { path });
       expect(image.headers()['content-type']).toBe('image/webp');
       expect((await image.body()).subarray(8, 12).toString()).toBe('WEBP');
@@ -201,13 +205,13 @@ test.describe('Every registered HTTP endpoint', () => {
     try {
       expect(await imported.json()).toMatchObject({ imported: 1, skipped: 0, reviewCount: 0 });
       expect(game).toMatchObject({ appid: null, librarySource: 'GOG', platformName: 'Windows' });
-      expect((await get('anon', detail, { path })).totalPlaytimeMinutes).toBe(90);
+      expect((await get('member', detail, { path })).totalPlaytimeMinutes).toBe(90);
       await call('admin', 'POST', route, 200, { multipart });
-      expect((await get('anon', detail, { path })).totalPlaytimeMinutes).toBe(90);
+      expect((await get('member', detail, { path })).totalPlaytimeMinutes).toBe(90);
       await call('admin', 'POST', route, 200, { multipart: { file: file([row(3600)]), steamId: firstSteamId } });
       await call('admin', 'POST', route, 200, { multipart: { file: file([row(1800)]), steamId: secondSteamId } });
       expect((await catalog()).items.map(item => item.id)).toEqual([game.id]);
-      expect(await get('anon', detail, { path })).toMatchObject({
+      expect(await get('member', detail, { path })).toMatchObject({
         totalPlaytimeMinutes: 90,
         playtimeByUser: {
           [firstSteamId]: { playtime_forever: 60 },
@@ -240,7 +244,7 @@ test.describe('Every registered HTTP endpoint', () => {
       await call('member', 'POST', details, 403, { path, body: { ...edit, expectedRevision: game.editRevision + 1 } });
       await call('admin', 'POST', details, 204, { path, body: { ...edit, expectedRevision: game.editRevision + 1 } });
       await call('admin', 'POST', route, 200, { multipart });
-      expect(await get('anon', detail, { path })).toMatchObject({
+      expect(await get('member', detail, { path })).toMatchObject({
         name: body.name, librarySource: 'GOG', totalPlaytimeMinutes: 120, ...edit,
         ownerPlatforms: { [firstSteamId]: ['GOG'], [secondSteamId]: ['Epic Games Store', 'GOG'] },
       });
@@ -261,7 +265,7 @@ test.describe('Every registered HTTP endpoint', () => {
         },
       },
     });
-    const game = () => get('anon', '/api/Games/{appid}', { path: { appid: 206 } });
+    const game = () => get('member', '/api/Games/{appid}', { path: { appid: 206 } });
     expect(await (await upload(5400)).json()).toMatchObject({ imported: 1, skipped: 1 });
     const before = await game();
     try {
@@ -278,7 +282,7 @@ test.describe('Every registered HTTP endpoint', () => {
         playtimeByUser: { [firstSteamId]: { playtime_forever: 125 } },
         ownerPlatforms: { [firstSteamId]: ['GOG', 'Steam'], [secondSteamId]: ['Epic'] },
       });
-      const stats = await get('anon', '/api/Games/{appId}/playtime', { path: { appId: 206 } });
+      const stats = await get('member', '/api/Games/{appId}/playtime', { path: { appId: 206 } });
       expect(stats.owner_platforms).toEqual({ [firstSteamId]: ['GOG', 'Steam'], [secondSteamId]: ['Epic'] });
       expect(stats.total_playtime_minutes).toBe(125);
       const progress = await get('member', '/api/steam/games/{appId}/achievement-progress', { path: { appId: 206 } });
@@ -393,7 +397,7 @@ test.describe('Every registered HTTP endpoint', () => {
           const byEdition = await get('anon', '/api/catalog', { params: { search: '201', sort, onlyOnSale: true } });
           expect(byEdition, sort).toMatchObject({ total: 1, unfilteredTotal: 56 });
           expect(byEdition.items).toMatchObject([{ id: alpha.id, priceStore: 'GOG', priceOverview: { final: 999 } }]);
-          const combined = await get('anon', '/api/catalog', { params: {
+          const combined = await get('member', '/api/catalog', { params: {
             genres: 'Adventure', owners: secondSteamId, multiOwner: true, sort, descending: false,
           } });
           expect(combined, sort).toMatchObject({ total: 1, items: [{ id: alpha.id }] });
@@ -442,10 +446,10 @@ test.describe('Every registered HTTP endpoint', () => {
     const records = [];
     const undoStack = [];
     const detail = '/api/Games/by-id/{id}';
-    const read = id => get('anon', detail, { path: { id } });
+    const read = id => get('member', detail, { path: { id } });
     const title = 'Multi edition fixture';
     const search = (search = title, options = {}) =>
-      get('anon', '/api/catalog', { params: { search, sort: 'name', descending: false, ...options } });
+      get('member', '/api/catalog', { params: { search, sort: 'name', descending: false, ...options } });
     const add = async (name, owner, minutes, steamId) => {
       const multipart = {
         Name: title + ' ' + name, Platform: 'Arcade',
@@ -538,7 +542,7 @@ test.describe('Every registered HTTP endpoint', () => {
     const byDiscount = await get('anon', '/api/catalog', { params: { sort: 'discount', search: 'Fixture' } });
     expect(byDiscount.items.filter(row => row.priceOverview).map(row => row.priceOverview.discountPercent))
       .toEqual([65, 60, 60, 20, 0]);
-    const filtered = await get('anon', '/api/catalog', {
+    const filtered = await get('member', '/api/catalog', {
       params: { genres: 'Action', categories: 'Multi-player', owners: [firstSteamId, secondSteamId], onlyOnSale: true },
     });
     expect(filtered).toMatchObject({ total: 1, unfilteredTotal: 57 });
@@ -549,10 +553,26 @@ test.describe('Every registered HTTP endpoint', () => {
     const featured = await get('anon', '/api/catalog/featured');
     expect(featured).toHaveLength(4);
     expect(featured[0].appid).toBe(200);
-    expect(await get('anon', '/api/catalog/filters')).toMatchObject({
+    expect(await get('member', '/api/catalog/filters')).toMatchObject({
       genres: ['Action', 'Adventure'], owners: [firstSteamId, secondSteamId], categories: ['Multi-player'],
     });
-    const labels = await get('anon', '/api/catalog/owners');
+    for (const key of ['owner', 'owners']) {
+      await call('anon', 'GET', '/api/catalog', 401, { params: { [key]: firstSteamId } });
+    }
+    await call('anon', 'GET', '/api/catalog/owners', 401);
+    await call('anon', 'GET', '/api/Games/{appId}/playtime', 401, { path: { appId: 200 } });
+    expect(await get('anon', '/api/catalog/filters')).not.toHaveProperty('owners');
+    for (const body of [page, featured, await get('anon', '/api/Games/{appid}', { path: { appid: 200 } })]) {
+      expect(JSON.stringify(body)).not.toMatch(/ownedBy|manualOwner|ownerLinks|ownerPlatforms|playtimeByUser|76561198/i);
+    }
+    for (const role of ['anon', 'member', 'admin', 'production']) {
+      const games = (await get(role, '/api/catalog', { params: { search: 'Fixture' } })).items;
+      for (const [appid, ownerCount] of [[200, 2], [201, 1], [202, 0]]) {
+        expect(games.find(game => game.appid === appid).ownerCount).toBe(ownerCount);
+        expect((await get(role, '/api/Games/{appid}', { path: { appid } })).ownerCount).toBe(ownerCount);
+      }
+    }
+    const labels = await get('member', '/api/catalog/owners');
     expect(labels).toContainEqual({ steamId: firstSteamId, username: 'First fixture player' });
     expect(labels.every(label => !('discordId' in label))).toBe(true);
 
@@ -571,10 +591,10 @@ test.describe('Every registered HTTP endpoint', () => {
       appid: 200, name: 'Fixture Alpha', priceOverview: { currency: 'USD', final: 1999 },
     });
     await call('anon', 'GET', '/api/Games/{appid}', 404, { path: { appid: 999 } });
-    expect(await get('anon', '/api/Games/{appId}/playtime', { path: { appId: 200 } })).toMatchObject({
+    expect(await get('member', '/api/Games/{appId}/playtime', { path: { appId: 200 } })).toMatchObject({
       total_playtime_minutes: 120, total_playtime_formatted: '2h',
     });
-    await call('anon', 'GET', '/api/Games/{appId}/playtime', 404, { path: { appId: 999 } });
+    await call('member', 'GET', '/api/Games/{appId}/playtime', 404, { path: { appId: 999 } });
   });
 
   test('lookup, random selection, shared ownership, and mapping authorization', async () => {
@@ -668,7 +688,7 @@ test.describe('Every registered HTTP endpoint', () => {
       });
       expect(grouped.items).toMatchObject([{ id: quote.id, submitter: 'New byline', group: { label: 'New byline' } }]);
       expect((await get('bot', '/api/Quotes/random', { params: { guildId } })).submitter).toBe('New byline');
-      expect((await get('anon', '/api/catalog/owners')).every(row => row.steamId && row.username !== 'New byline')).toBe(true);
+      expect((await get('member', '/api/catalog/owners')).every(row => row.steamId && row.username !== 'New byline')).toBe(true);
       expect((await get('member', '/api/steam/wishlists')).accounts.every(row => row.steamId && row.name !== 'New byline')).toBe(true);
       expect(await post('bot', '/api/game-lookup/shared', {
         participants: [discordId, firstDiscordId], discordIds: true,
@@ -678,7 +698,7 @@ test.describe('Every registered HTTP endpoint', () => {
       const steamId = '76561198000000094';
       await post('admin', route, { ...mapping, steamId, nickname: 'New byline' });
       expect(await accountRows()).toMatchObject([{ steamId, nickname: 'New byline' }]);
-      expect(await get('anon', '/api/catalog/owners')).toContainEqual({ steamId, username: 'New byline' });
+      expect(await get('member', '/api/catalog/owners')).toContainEqual({ steamId, username: 'New byline' });
       await call('admin', 'POST', route, 409, { body: mapping });
       expect(await accountRows()).toMatchObject([{ steamId, nickname: 'New byline' }]);
     } finally {
@@ -718,7 +738,7 @@ test.describe('Every registered HTTP endpoint', () => {
         path: { id: shared.id }, body: { expectedRevision: shared.editRevision,
           partyPlay: { minPlayers: 2, maxPlayers: 2, stores: ['GOG'] } },
       });
-      const read = () => get('anon', detail, { path: { id: combined.id } });
+      const read = () => get('member', detail, { path: { id: combined.id } });
       const multiOwner = () => get('anon', '/api/catalog', { params: { search: combined.name, multiOwner: true } });
       const roster = { participants: [firstDiscordId, secondDiscordId], discordIds: true };
       const voice = () => post('bot', '/api/game-lookup/shared', { ...roster, store: 'GOG' });
@@ -731,7 +751,7 @@ test.describe('Every registered HTTP endpoint', () => {
       expect(await get('admin', '/api/Games/get-all-usernames')).toContainEqual(expect.objectContaining({
         steamId: alternate, primarySteamId: firstSteamId,
       }));
-      const ownerOptions = await get('anon', '/api/catalog/owners');
+      const ownerOptions = await get('member', '/api/catalog/owners');
       expect(ownerOptions.some(owner => owner.steamId === alternate)).toBe(false);
       const game = await read();
       expect(game.ownedBy.steamId).toEqual([firstSteamId]);
@@ -741,7 +761,7 @@ test.describe('Every registered HTTP endpoint', () => {
       expect(lookup.game.ownedBy.steamId).toEqual([firstSteamId]);
       expect(lookup.ownerLabels).toEqual({ [firstSteamId]: 'First fixture player' });
       expect((await multiOwner()).total).toBe(0);
-      const filtered = await get('anon', '/api/catalog', { params: { search: shared.name, owners: [firstSteamId, alternate] } });
+      const filtered = await get('member', '/api/catalog', { params: { search: shared.name, owners: [firstSteamId, alternate] } });
       expect(filtered.items.map(game => game.id)).toEqual([shared.id]);
 
       const party = await voice();
@@ -1100,7 +1120,7 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('admin', 'POST', '/api/Games/update-game-info/{appid}', 409, { path: { appid: 205 } });
     await call('admin', 'POST', '/api/Games/update-game-info/{appid}', 404, { path: { appid: 999 } });
     await call('admin', 'POST', '/api/Games/update-game-info/{appid}', 200, { path: { appid: 200 } });
-    expect(await get('anon', '/api/Games/{appid}', { path: { appid: 200 } })).toMatchObject({
+    expect(await get('member', '/api/Games/{appid}', { path: { appid: 200 } })).toMatchObject({
       priceOverview: { currency: 'USD', final: 1500 }, ownedBy: { steamId: [firstSteamId, secondSteamId] },
     });
 
@@ -1430,7 +1450,7 @@ test.describe('Every registered HTTP endpoint', () => {
       await call('admin', 'POST', root + '/{id}/keep', 204, keep);
       await call('admin', 'POST', root + '/{id}/keep', 409, keep);
       expect((await read()).items.some(game => game.id === target.id)).toBe(false);
-      expect((await get('anon', '/api/Games/{appid}', { path })).ownedBy.steamId).toContain(firstSteamId);
+      expect((await get('member', '/api/Games/{appid}', { path })).ownedBy.steamId).toContain(firstSteamId);
     } finally { await call('admin', 'DELETE', '/api/Games/{appid}', 204, { path }); }
   });
 
