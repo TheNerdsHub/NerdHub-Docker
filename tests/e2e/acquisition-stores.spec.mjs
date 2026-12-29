@@ -24,6 +24,40 @@ test('a single Steam sale destination is visible, an unlinked title has none and
   await expect(section.getByRole('link', { name: 'GOG' })).toHaveAttribute('href', 'https://www.gog.com/game/alpine');
 });
 
+test('correcting a product link updates the wishlist and lookup without changing the quote', async ({ page }) => {
+  const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+  const { id, editRevision } = await (await page.request.get('/api/Games/201')).json();
+  const edit = async data => {
+    await expect(await page.request.post('/api/Games/by-id/' + id + '/details', { headers, data })).toBeOK();
+  };
+  const deal = async () => {
+    const response = await page.request.get('/api/wishlist-deals?search=Alpine&sales=true');
+    await expect(response).toBeOK();
+    const { items } = await response.json();
+    return items.find(item => item.appId === 201).offers.find(row => row.offer.store === 'GOG');
+  };
+  const original = await deal();
+  expect(original.offer.url).toBe('https://www.gog.com/game/alpine');
+  const url = 'https://www.gog.com/game/alpine_corrected';
+  await edit({ expectedRevision: editRevision, storefronts: [{ name: 'GOG.com', url },
+    { name: 'Steam', url: 'https://store.steampowered.com/app/202' }] });
+  try {
+    const offer = { ...original.offer, url };
+    expect(await deal()).toEqual({ ...original, offer });
+    const { game } = await (await page.request.get('/api/game-lookup?appId=201')).json();
+    expect(game.bestOffer).toEqual(offer);
+    expect(game.listings.find(row => row.store.name === 'GOG').store.url).toBe(url);
+    await page.goto('/wishlists');
+    await page.getByRole('button', { name: 'Deals & Overlap' }).click();
+    const card = page.getByRole('article').filter({ hasText: 'Fixture Alpine' });
+    await expect(card.getByRole('link', { name: 'GOG' })).toHaveAttribute('href', url);
+    await expect(card.getByRole('link', { name: 'Steam' })).toHaveAttribute('href', 'https://store.steampowered.com/app/201');
+  } finally {
+    await edit({ expectedRevision: editRevision + 1, restoreFields: ['storefronts'] });
+  }
+  expect(await deal()).toEqual(original);
+});
+
 test('a free Steam observation from a different region cannot hide a US offer', async ({ page }) => {
   for (const sort of ['name', 'price']) {
     const response = await page.request.get('/api/catalog', { params: { search: '205', hideNoPrice: true, sort } });
