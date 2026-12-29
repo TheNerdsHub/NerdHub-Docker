@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { coverPng, identity, restrictNetwork, signIn } from './support.mjs';
+import { coverPng, firstSteamId, identity, restrictNetwork, signIn } from './support.mjs';
 
 test.skip(!process.env.E2E_IGDB, 'Run separately with ./tests/e2e/run.sh --igdb');
 const metadata = '/api/Games/metadata';
@@ -25,7 +25,7 @@ async function admin(page) {
     call(item(id) + '/details', status, { expectedRevision: revision, expectedRootId: id, ...fields });
   const preview = (id, revision, igdbId, status = 200) =>
     call(link(id) + '-preview', status, { igdbId, expectedRevision: revision, expectedRootId: id });
-  return { call, draft, edit, preview };
+  return { call, draft, edit, headers, preview };
 }
 
 test('a linked 20-title dry run ranks landscapes, protects uploads and Steam, and has no side effects', async ({ page }) => {
@@ -314,4 +314,31 @@ test('an IGDB outage leaves manual uploads available in the editor', async ({ pa
   const saved = await draft(id);
   expect(saved.headerArt).toMatchObject({ source: 'Upload', width: 2, height: 2 });
   await expect(page.locator('.detail-hero > img')).toHaveAttribute('src', saved.edition.headerImage);
+});
+
+test('linking Steam metadata to an IGDB edition preserves its original GOG copy and upload', async ({ page }) => {
+  const { call, draft, edit, headers } = await admin(page);
+  const name = 'Polar Freight Classic';
+  const created = await page.request.post('/api/Games/manual', { headers, multipart: {
+    Name: name, Platform: 'GOG', Cover: coverPng, 'Owners[0].SteamId': firstSteamId, 'Owners[0].PlaytimeMinutes': '90',
+  } });
+  await expect(created).toBeOK();
+  const { id, headerImage } = await created.json();
+  const igdbId = 970101, appId = 780105;
+  let cleanup = item(id);
+  try {
+    await call(link(id), 204, { igdbId });
+    const before = (await draft(id)).edition;
+    expect(before.ownerPlatforms[firstSteamId]).toEqual(['GOG']);
+    await call(metadata + '/by-id/' + id + '/steam', 204, { appId });
+    cleanup = '/api/Games/' + appId;
+    const linked = await draft(id);
+    expect(linked.edition).toMatchObject({ id, appid: appId, igdbId, name, headerImage, totalPlaytimeMinutes: 90,
+      ownerPlatforms: { [firstSteamId]: ['GOG'] } });
+    expect(linked.defaults.name).toBe('Aurora Editor Deluxe');
+    await expect(await page.request.get(headerImage)).toBeOK();
+    await edit(id, before.editRevision, { name: 'Stale draft' }, 409);
+  } finally {
+    expect((await page.request.delete(cleanup, { headers })).status()).toBe(204);
+  }
 });
