@@ -21,11 +21,17 @@ credentials and missing CSRF protection, data changes, paging, regional pricing 
 currency regressions, job progress and deduplication, and MongoDB readiness during an outage.
 
 The browser runs the SvelteKit production build and completes the OIDC authorization code flow
-with signed fixture tokens. The Discord tests run the compiled command and quote handlers
+with signed fixture tokens. The Discord tests run the compiled command, price alert and quote handlers
 against the real NerdHub API with simulated Discord interactions. The API sends HTTPS
 requests with its usual Steam paths and parameters to a local fixture server. These checks
 cover NerdHub's behavior at the integration boundaries. Live provider behavior still
 requires staging credentials.
+
+The regular suite includes `add-game.spec.mjs`, `mod-suggestions.spec.mjs`,
+`quote-bulk.spec.mjs` and `discord-alerts.spec.mjs`. The private message checks
+replace Discord’s send operation and keep the API, consent checks, claims
+and receipts real. They exercise concurrent requests, retries, blocking,
+disconnect, revocation and re-verification without contacting Discord.
 
 To run one group while developing:
 
@@ -75,11 +81,12 @@ and scanning without bringing back the starter entries.
 to container readiness, process memory at readiness and admin request duration.
 Only correctness checks affect the exit status. Timings depend on the host.
 
-## Isolated IGDB artwork and relinking
+## Isolated IGDB and SteamGridDB artwork
 
 Run `./tests/e2e/run.sh --igdb` for Chromium. Append `--browser webkit` or `--browser firefox` to run the same checks in WebKit or Firefox.
-This overlay enables the app’s IGDB integration with fixture credentials and local TLS aliases for Twitch,
-IGDB and the image hosts. The standard suite keeps the provider disabled. Both use the internal Compose network.
+This overlay enables IGDB and SteamGridDB with fixture credentials and local TLS aliases for Twitch,
+IGDB, SteamGridDB and their image hosts. The standard suite keeps both providers disabled.
+Both use the internal Compose network.
 
 Twenty synthetic linked titles cover PC and console artwork, screenshots, portrait-only games and missing
 images. A separate title simulates an outage on a single-game lookup. Tests check paging, image dimensions,
@@ -88,14 +95,16 @@ protected uploads and Steam headers, revision-bound previews, relinking and indi
 The overlay mounts the page and its sample read-only, compares the sample to the API response and checks
 the offline download for all seven proposed changes and a single selection. If the fixture intentionally
 changes, review the generated file before updating `docs/igdb-sample.json` in the backend checkout.
+The SteamGridDB cases exercise exact Steam IDs, title selection, filtered pages, missing games,
+rate limits, retry, image validation, save and restore, public credits and the compiled Discord embed.
 The fixture IDs and image paths are synthetic. They cannot measure provider coverage in a real catalog.
 
 ## Recovery, performance and release checks
 
 - Run `./tests/setup.sh` to exercise fresh setup, local builds, release updates, custom overrides, cancellation, redaction and rollback in a temporary directory. It calls Compose config without starting containers.
 - Run `./tests/release.sh` to check the paired release manifest, including rejection of mismatched build versions, project names and local image IDs. This uses a simulated registry and requires Bash and jq.
-- Run `./tests/e2e/run.sh --quote-storage` to inspect raw MongoDB documents after an admin corrects dialogue, undoes an unrelated alias merge and the bot retries the same message. The full suite also checks this before the outage test.
-- Run `./tests/e2e/run.sh --restore-drill` to seed, dump and restore fixture databases between two temporary MongoDB processes with networking disabled outside the container. The drill checks records, archived quote visibility, speaker aliases, indexes and a stored cover. It also exercises the dry run and repeated application of quote configuration cleanup and profile visibility rollback. The rollback check compares the restored handles, account mappings, verification history and unique ownership index. It never connects to a deployment.
+- Run `./tests/e2e/run.sh --quote-storage` to inspect raw MongoDB documents after an admin corrects dialogue, undoes an unrelated alias merge and the bot retries the same message. The same drill previews 3,301 shared quotes over 331 pages, replaces one speaker and verifies every stored correction, co-speaker and audit entry. An archived quote and a case mismatch stay untouched. The full suite runs these checks before the outage test.
+- Run `./tests/e2e/run.sh --restore-drill` to seed, dump and restore fixture databases between two temporary MongoDB processes with networking disabled outside the container. The drill checks records, archived quote visibility, speaker aliases, indexes, a stored cover and a pending Discord price digest. It compares message nonces, consent, delivery receipts and both sparse indexes after restore. It also exercises the dry run and repeated application of quote configuration cleanup and profile visibility rollback. The rollback check compares the restored handles, account mappings, verification history and unique ownership index. It never connects to a deployment.
 - Run `./tests/e2e/run.sh --catalog-benchmark` to compare the first catalog page, the same page without a count, and search across 5,057 titles with 0, 1 and 100 merges. The artifacts include timing samples and MongoDB execution plans. This benchmark runs separately from the regular suite.
 - Run `./tests/e2e/run.sh --price-benchmark` to refresh 5,057 fixture records with one worker, simulated Steam and IsThereAnyDeal services, and eight prior offers per generated game. It counts requests, checks write acknowledgements and retries one mismatched currency. Inspect `prices.json` and the before/after memory snapshots. VmHWM is the lifetime peak resident size of the app process in KiB. It includes startup and interactive requests.
 - Run `./tests/e2e/run.sh responsive.spec.mjs` to capture the browser sweep and verify actions, widths, keyboard focus, orientation, and simulated zoom. See `layouts/` in the output. The light-theme zoom case uses the CSS viewport and device pixel ratio corresponding to 200% zoom.

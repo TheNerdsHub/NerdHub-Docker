@@ -37,7 +37,7 @@ Compose with `--env-file`.
 | `MONGO_INITDB_ROOT_USERNAME`, `MONGO_INITDB_ROOT_PASSWORD` | Required MongoDB credentials. Mongo creates this account when initializing an empty volume. |
 | `NERDHUB_API_TOKEN` | Required shared secret for app-to-bot API access. |
 | `DISCORD_BOT_TOKEN` | Required Discord bot token. |
-| `NERDHUB_PUBLIC_URL` | Browser-facing NerdHub base URL for links in Discord commands. Optional. |
+| `NERDHUB_PUBLIC_URL` | Optional browser-facing NerdHub base URL for Discord links, price alerts and locally saved game artwork. |
 | `BACKEND_STEAM_API_KEY` | Steam Web API key for library sync. Optional. |
 | `STEAM_STORE_COUNTRY`, `STEAM_STORE_CURRENCY` | Steam Store region and currency. Default to `us` and `USD`. |
 | `ITAD_API_KEY` | Optional IsThereAnyDeal API key for US PC offers during price updates. |
@@ -173,8 +173,22 @@ The app uses one Steam Store region for both metadata and bulk price requests. S
 `USD`. Prices are the Store's regional prices. The app makes no exchange-rate requests.
 After deployment, run a price refresh from the Admin page to replace older mixed-currency
 records. Until then, older prices are marked unverified and excluded from price ranking.
-The wishlist inbox pauses delivery after a store region change. Members can review
+Price alerts pause delivery after a store region change. Members can review
 their targets in **Wishlists → Price Alerts**. Switching currency requires new targets.
+
+### Private Discord price alerts
+
+With OIDC enabled, members can opt in under **Wishlists → Price Alerts** after
+verifying their Discord account in **My Profile**. The website keeps the latest
+100 matches. The bot sends only new matches to the verified account.
+**Send Discord DMs** is off by default. Disconnecting or revoking the link stops
+DM delivery. No new slash command or Discord intent is required.
+
+Deploy the matching app and bot with the same `NERDHUB_API_TOKEN`. The bot polls
+the internal API once a minute. Keep `NERDHUB_PUBLIC_URL` reachable by members
+to include a link to their alerts. Before restoring a database backup to a live
+installation, pause the bot and check saved consent, links and outstanding
+deliveries. A backup can predate an opt-out or a successful delivery.
 
 ## End-to-End Tests
 
