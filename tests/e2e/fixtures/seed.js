@@ -46,6 +46,19 @@ games.games.insertMany([
 games.games.insertMany(Array.from({ length: 51 }, (_, index) => ({
   name: 'Local fixture ' + String(index).padStart(2, '0'),
   isFree: true,
+  ...(index === 50 ? {
+    storefronts: [
+      { name: 'Microsoft', productId: 'pc', url: 'https://www.microsoft.com/store/pc', priority: 0 },
+      { name: 'Xbox', productId: 'console', url: 'https://www.xbox.com/game/console', priority: 0 },
+      { name: 'Xbox Store', productId: 'console', url: 'https://www.xbox.com/game/console', priority: 0 },
+    ],
+    usPrices: { checkedAt: date, stale: true, offers: [
+      { store: { name: 'Humble Store', url: 'https://www.humblebundle.com/store/fixture', priority: 0 },
+        price: price(1299, '$12.99'), expiry: null },
+      { store: { name: 'Green Man Gaming', url: 'https://www.greenmangaming.com/games/fixture', priority: 0 },
+        price: price(599, '$5.99'), expiry: date },
+    ] },
+  } : {}),
   LastModifiedTime: date.toISOString()
 })));
 games.UserMappings.insertMany([
