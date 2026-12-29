@@ -58,7 +58,7 @@ test.describe('Every registered HTTP endpoint', () => {
   test.beforeAll(async ({ browser }) => {
     await Promise.all([waitForApp(), waitForApp(production)]);
     const [anon, bot, release] = await Promise.all([client(), client(app, botToken), client(production)]);
-    contexts = await Promise.all(['member', 'admin'].map(async role => {
+    contexts = await Promise.all(['member', 'guest', 'admin'].map(async role => {
       const context = await browser.newContext({ ignoreHTTPSErrors: true });
       await restrictNetwork(context);
       const page = await context.newPage();
@@ -892,7 +892,8 @@ test.describe('Every registered HTTP endpoint', () => {
     const admin = await get('admin', path);
     const mappings = await get('admin', '/api/Games/get-all-usernames');
     expect(admin.id).not.toBe(original.id);
-    expect(original.accounts).toMatchObject({ steamId: firstSteamId, discordId: firstDiscordId });
+    expect(original.accounts).toBeUndefined();
+    expect(original.connections).toMatchObject({ suggestedSteamId: firstSteamId, links: [] });
     expect(admin.accounts).toBeUndefined();
     const body = { revision: original.revision, displayName: 'New fixture name', platforms: {
       steam: { username: 'Even a different username', url: 'https://example.com/p/one' },
@@ -929,6 +930,127 @@ test.describe('Every registered HTTP endpoint', () => {
     expect((await get('member', path)).platforms).toEqual({});
     expect(await get('admin', path)).toEqual(admin);
     expect(await get('admin', '/api/Games/get-all-usernames')).toEqual(mappings);
+  });
+
+  test('concurrent ownership checks, recovery and disconnect preserve mappings and Game Night', async () => {
+    const url = '/api/profile/connections';
+    const review = url + '/review';
+    const profile = role => get(role, '/api/profile');
+    const sessions = {};
+    const parties = ['member', 'guest', 'admin'];
+    for (const role of parties) sessions[role] = (await get(role, '/api/session')).sessionId;
+    const change = async (role, action, provider, accountId, expected = 204, extra = {}) =>
+      call(role, 'POST', url, expected, { body: {
+        sessionId: sessions[role], revision: (await profile(role)).connections.revision,
+        action, provider, accountId, ...extra,
+      } });
+    const queue = () => get('admin', review);
+    const row = async role => (await queue()).find(item => item.login === 'fixture-' + role);
+    const decision = async (role, provider, action = 'approve') => {
+      const pending = await row(role);
+      const link = pending.links.find(item => item.provider === provider);
+      const { code } = (await profile(role)).connections.links.find(item => item.provider === provider);
+      if (code) expect(JSON.stringify(pending)).not.toContain(code);
+      return { memberId: pending.memberId, revision: pending.revision, group: link.group, code,
+        provider, accountId: link.accountId, confirmed: true, action, sessionId: sessions.admin };
+    };
+    const decide = (body, expected = 204) => call('admin', 'POST', review, expected, { body });
+    const alternate = '76561198000000091';
+    const discordOnly = '1000000000000000096';
+    const mapping = '/api/Games/add-or-update-user-mapping';
+    const primary = primarySteamId => call('admin', 'PUT', '/api/Games/accounts/{steamId}/primary', 204, {
+      path: { steamId: alternate }, body: { primarySteamId },
+    });
+    const game = () => get('member', '/api/Games/{appid}', { path: { appid: 200 } });
+    const plan = () => post('member', '/api/party/plan', {
+      players: [firstSteamId, secondSteamId], size: 2, systems: ['Windows', 'Linux'],
+    });
+    const voice = () => post('bot', '/api/game-lookup/shared', {
+      participants: [firstDiscordId, secondDiscordId], discordIds: true,
+    });
+    const bylines = async () => (await get('member', '/api/Quotes/filters', { params: { guildId: '200000000000000001' } })).submitters;
+
+    for (const role of ['anon', 'bot', 'production']) {
+      await call(role, 'GET', review, 401);
+      await call(role, 'POST', url, 401, { body: {} });
+    }
+    await call('member', 'GET', review, 403);
+    await call('member', 'POST', review, 403, { body: {} });
+    await call('member', 'POST', url, 400, { body: {}, csrf: false });
+    await change('member', 'request', 'steam', firstSteamId, 409, { sessionId: sessions.guest });
+    await change('member', 'request', 'steam', firstSteamId, 400, { memberId: (await profile('guest')).id });
+    await change('member', 'request', 'steam', firstSteamId, 400, { isAdmin: true });
+    await post('admin', mapping, { steamId: alternate, username: 'Fixture alt' });
+    await post('admin', mapping, { username: 'Second contributor', discordId: discordOnly });
+    await primary(firstSteamId);
+    try {
+      const mappings = await get('admin', '/api/Games/get-all-usernames');
+      const before = await game();
+      const names = await bylines();
+      expect(before.ownedBy.steamId).toHaveLength(2);
+      expect((await plan()).items.map(item => item.id)).toContain(before.id);
+      expect((await voice()).games.map(item => item.appid)).toContain(200);
+      await change('admin', 'request', 'discord', firstDiscordId);
+      await decide(await decision('admin', 'discord'), 403);
+      await change('admin', 'cancel', 'discord', firstDiscordId);
+
+      const candidates = ['member', 'guest'];
+      await Promise.all(candidates.map(role => change(role, 'request', 'steam', alternate)));
+      expect((await row('member')).links[0].claimMismatch).toBe(true);
+      for (const role of candidates) expect((await profile(role)).accounts).toBeUndefined();
+      const approvals = await Promise.all(candidates.map(role => decision(role, 'steam')));
+      expect(approvals[0].group).toEqual(['steam:' + firstSteamId, 'steam:' + alternate, 'discord:' + firstDiscordId]);
+      await call('admin', 'POST', review, 400, { body: approvals[0], csrf: false });
+      await decide({ ...approvals[0], code: approvals[1].code }, 400);
+      await decide({ ...approvals[0], group: [] }, 409);
+      const attempts = await Promise.all(approvals.map(body => decide(body, [204, 409])));
+      expect(attempts.map(response => response.status()).sort()).toEqual([204, 409]);
+      const won = attempts.findIndex(response => response.status() === 204);
+      const owner = candidates[won];
+      const other = candidates[1 - won];
+      expect((await profile(owner)).accounts).toMatchObject({
+        steamId: firstSteamId, discordId: null,
+        steamAccounts: [{ steamId: firstSteamId }, { steamId: alternate }],
+      });
+      expect((await row(other)).links[0].blocked).toContain('Another member');
+      expect((await profile(other)).accounts).toBeUndefined();
+      await change(other, 'disconnect', 'steam', alternate, 409, { confirmed: true });
+      await change(other, 'request', 'discord', firstDiscordId);
+      await decide(await decision(other, 'discord'), 409);
+      await decide(await decision(other, 'discord', 'reject'));
+      await decide(approvals[won], 409);
+      await decide(await decision(owner, 'steam', 'revoke'));
+      expect((await profile(owner)).accounts).toBeUndefined();
+      expect((await row(owner)).history[0]).toMatchObject({ action: 'revoke', actorLogin: 'fixture-admin' });
+      await decide(await decision(other, 'steam'));
+      await change(other, 'request', 'discord', firstDiscordId);
+      await decide(await decision(other, 'discord'));
+      expect((await profile(other)).accounts).toMatchObject({ steamId: firstSteamId, discordId: firstDiscordId });
+      await change(other, 'disconnect', 'steam', alternate, 400);
+      await change(other, 'disconnect', 'steam', alternate, 204, { confirmed: true });
+      expect((await profile(other)).accounts).toMatchObject({ steamId: null, discordId: firstDiscordId });
+      await change(other, 'disconnect', 'discord', firstDiscordId, 204, { confirmed: true });
+      expect((await profile(other)).accounts).toBeUndefined();
+
+      await change('guest', 'request', 'discord', discordOnly);
+      await decide(await decision('guest', 'discord'));
+      expect((await profile('guest')).accounts).toMatchObject({ steamId: null, discordId: discordOnly });
+      await change('guest', 'disconnect', 'discord', discordOnly, 204, { confirmed: true });
+      expect((await get('member', '/api/session')).user.isAdmin).toBe(false);
+      expect((await get('guest', '/api/session')).user.isAdmin).toBe(false);
+      expect(await get('admin', '/api/Games/get-all-usernames')).toEqual(mappings);
+      expect((await game()).ownedBy).toEqual(before.ownedBy);
+      expect((await plan()).items.map(item => item.id)).toContain(before.id);
+      expect((await voice()).games.map(item => item.appid)).toContain(200);
+      expect(await bylines()).toEqual(names);
+    } finally {
+      for (const role of parties) {
+        for (const link of (await profile(role)).connections.links) {
+          await change(role, link.verifiedAt ? 'disconnect' : 'cancel', link.provider, link.accountId, 204, { confirmed: true });
+        }
+      }
+      await primary(null);
+    }
   });
 
   test('two app instances agree on concurrent daily picks, replacements and independent guilds', async () => {

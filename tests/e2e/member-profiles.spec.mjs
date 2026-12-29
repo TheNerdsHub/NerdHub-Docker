@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { app, restrictNetwork, signIn } from './support.mjs';
+import { app, firstDiscordId, firstSteamId, restrictNetwork, signIn } from './support.mjs';
 
 async function signedIn(browser, role) {
   const context = await browser.newContext({ baseURL: app, ignoreHTTPSErrors: true, viewport: { width: 375, height: 740 } });
@@ -66,5 +66,68 @@ test('members can preview, find, and withdraw a shared handle', async ({ browser
     await context.close();
     await second.close();
     expect(restored.ok()).toBe(true);
+  }
+});
+
+test('an administrator reviews proof sent from each provider before links appear', async ({ browser }) => {
+  const { context, page, token } = await signedIn(browser, 'member');
+  const { context: second, page: reviewer } = await signedIn(browser, 'admin');
+  const accounts = page.getByRole('region', { name: 'Linked Accounts' });
+  const button = (root, name) => root.getByRole('button', { name, exact: true });
+  const review = reviewer.getByRole('dialog', { name: 'Review Profile Links' });
+  const member = review.getByRole('region', { name: 'fixture-member', exact: true });
+  try {
+    await reviewer.goto('/admin?section=accounts');
+    for (const [provider, id] of [['Steam', firstSteamId], ['Discord', firstDiscordId]]) {
+      await button(accounts, 'Connect ' + provider).click();
+      const input = accounts.getByLabel(provider + ' ID');
+      if (provider === 'Steam') await expect(input).toHaveValue(id);
+      await input.fill('invalid');
+      await expect(button(accounts, 'Verify ' + provider)).toBeDisabled();
+      await input.fill(id);
+      await button(accounts, 'Verify ' + provider).click();
+      await expect(accounts.getByText('Awaiting verification', { exact: false })).toBeVisible();
+      await expect(accounts.locator('a[href$="' + id + '"]')).toHaveCount(0);
+      const code = await accounts.locator('code').innerText();
+
+      await button(reviewer, 'Review Profile Links').click();
+      await expect(member).toContainText(id);
+      await expect(review).not.toContainText(code);
+      await button(member, 'Review ' + provider).click();
+      await review.getByLabel('Verification Code').fill(code);
+      const approve = button(review, 'Approve Link');
+      await expect(approve).toBeDisabled();
+      await review.getByRole('checkbox').check();
+      await approve.click();
+      await expect(review.getByRole('status')).toContainText('link approved for fixture-member');
+      await member.getByText('Recent History').click();
+      await expect(member).toContainText('fixture-admin');
+      await button(review, 'Close').click();
+      await button(accounts, 'Refresh Links').click();
+      await expect(accounts.locator('a[href$="' + id + '"]')).toBeVisible();
+
+      const confirm = page.getByRole('dialog', { name: 'Disconnect ' + provider + '?' });
+      await button(accounts, 'Disconnect ' + provider).click();
+      await expect(confirm).toContainText('Game Night');
+      await button(confirm, 'Cancel').click();
+      await button(accounts, 'Disconnect ' + provider).click();
+      await button(confirm, 'Confirm Disconnect').click();
+      await expect(button(accounts, 'Connect ' + provider)).toBeVisible();
+      await expect(accounts.locator('a[href$="' + id + '"]')).toHaveCount(0);
+    }
+  } finally {
+    // Restore both fixture accounts if a browser assertion failed part way through.
+    const { sessionId } = await (await page.request.get('/api/session')).json();
+    const { connections } = await (await page.request.get('/api/profile')).json();
+    for (const link of connections.links) {
+      await page.request.post('/api/profile/connections', {
+        headers: { 'X-CSRF-TOKEN': token }, data: {
+          sessionId, revision: connections.revision++, provider: link.provider,
+          accountId: link.accountId, action: link.verifiedAt ? 'disconnect' : 'cancel', confirmed: true,
+        },
+      });
+    }
+    await context.close();
+    await second.close();
   }
 });

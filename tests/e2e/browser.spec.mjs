@@ -186,7 +186,8 @@ test('real member sign-in unlocks quotes and profile and keeps the admin route r
   await expect(page.getByRole('heading', { name: 'My Profile' })).toBeVisible();
   await expect(page.getByText('member@example.test')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Linked Accounts' })).toBeVisible();
-  await expect(page.locator('a[href="https://steamcommunity.com/profiles/76561198000000001"]')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect Steam', exact: true })).toBeVisible();
+  await expect(page.locator('a[href="https://steamcommunity.com/profiles/76561198000000001"]')).toHaveCount(0);
   const edit = page.getByRole('button', { name: 'Edit Profile' });
   await edit.click();
   const steam = page.getByRole('group', { name: 'Steam' });
