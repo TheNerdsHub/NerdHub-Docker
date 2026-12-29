@@ -296,6 +296,52 @@ test('phone editor previews uploads and updates cards, both tabs and Discord wit
   }
 });
 
+test('an in-flight save locks its own editor and cannot dismiss a newer edition draft', async ({ page }) => {
+  const { post, create, read, remove } = await editor(page);
+  const primary = await create({ Name: 'Seaside Standard', Platform: 'PC' });
+  const other = await create({ Name: 'Seaside Deluxe', Platform: 'Xbox' });
+  const release = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  try {
+    const pair = { sourceId: other.id, targetId: primary.id };
+    const preview = await post(api + '/merge-preview', [pair], 200);
+    await post(api + '/merge', { ...pair, expectedRevision: preview.revision });
+    try {
+      await page.route('**' + endpoint(primary.id) + '/details', async route => {
+        pending.resolve();
+        await release.promise;
+        await route.continue();
+      });
+      const toggle = page.getByRole('button', { name: 'Edit Game', exact: true });
+      const title = page.getByLabel('Game Title', { exact: true });
+      await page.goto('/games/' + primary.id);
+      await toggle.click();
+      await title.fill('Seaside Revised');
+      await page.getByRole('button', { name: 'Save Changes' }).click();
+      await pending.promise;
+      await expect(toggle).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
+      await page.locator(`a[href="/games/${other.id}"]`).click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await toggle.click();
+      await expect(title).toHaveValue(other.name);
+      await title.fill('A separate draft');
+      release.resolve();
+      await expect(page.getByRole('heading', { name: 'Seaside Revised', exact: true })).toBeVisible();
+      await expect(title).toHaveValue('A separate draft');
+      await expect(toggle).toBeEnabled();
+      expect((await read(endpoint(other.id) + '/editor')).edition.name).toBe(other.name);
+    } finally {
+      release.resolve();
+      const history = await read(api + '/merge-history');
+      await post(api + '/undo-merge', { expectedRevision: history.revision, revision: history.items[0].revision });
+    }
+  } finally {
+    await remove(endpoint(other.id));
+    await remove(endpoint(primary.id));
+  }
+});
+
 test('a background edit leaves the open draft intact and a stale save can only be discarded', async ({ page, context }) => {
   const { create, remove } = await editor(page);
   const { id } = await create({ Name: 'Winter Classic', Platform: 'Amiga' });
