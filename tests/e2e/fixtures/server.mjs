@@ -4,6 +4,7 @@ import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { igdbHosts, serveIgdb } from './igdb.mjs';
+import { serveSteamGridDB } from './steamgriddb.mjs';
 
 const issuer = 'https://fixtures';
 const clientId = 'nerdhub-e2e';
@@ -297,6 +298,9 @@ const server = createServer({
 }, async (request, response) => {
   try {
     const url = new URL(request.url, `https://${request.headers.host}`);
+    if (process.env.E2E_IGDB && ['www.steamgriddb.com', 'cdn2.steamgriddb.com'].includes(url.hostname)) {
+      return serveSteamGridDB(request, response, url, json, png);
+    }
     if (process.env.E2E_IGDB && igdbHosts.has(url.hostname)) {
       return await serveIgdb(request, response, url, { json, form, observations, png });
     }

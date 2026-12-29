@@ -10,10 +10,13 @@ services:
           - api.igdb.com
           - images.igdb.com
           - shared.fastly.steamstatic.com
+          - www.steamgriddb.com
+          - cdn2.steamgriddb.com
   app:
     environment:
       Igdb__ClientId: fixture-igdb-id
       Igdb__ClientSecret: fixture-igdb-secret
+      SteamGridDb__ApiKey: fixture-grid-key
   tests:
     environment:
       E2E_IGDB: "1"
