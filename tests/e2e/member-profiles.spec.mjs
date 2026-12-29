@@ -132,58 +132,77 @@ test('an administrator reviews proof sent from each provider before links appear
   }
 });
 
-test('making all handles private also withdraws disabled fields when one platform is reselected', async ({ browser }) => {
-  const { context, page, token } = await signedIn(browser, 'member');
-  const { context: second, page: reviewer, token: adminToken } = await signedIn(browser, 'admin');
-  const profile = async () => (await page.request.get('/api/profile')).json();
-  const original = await profile();
-  const save = async (displayName, platforms) => {
-    const response = await page.request.put('/api/profile', {
-      headers: { 'X-CSRF-TOKEN': token }, data: { revision: (await profile()).revision, displayName, platforms },
-    });
-    await expect(response).toBeOK();
-  };
-  const registry = async () => (await reviewer.request.get('/api/platforms')).json();
-  const configure = async change => {
-    const headers = { 'X-CSRF-TOKEN': adminToken };
-    const preview = await reviewer.request.post('/api/platforms/preview', {
-      headers, data: { revision: (await registry()).revision, ...change },
-    });
-    await expect(preview).toBeOK();
-    await expect(await reviewer.request.put('/api/platforms', {
-      headers, data: { token: (await preview.json()).token },
-    })).toBeOK();
-  };
-  const shared = async () => {
-    const result = await reviewer.request.get('/api/profile/members', { params: { name: 'Hidden handle fixture' } });
-    return (await result.json()).members[0].platforms;
-  };
-  let restore = false;
-  try {
-    await save('Hidden handle fixture', {
-      steam: { username: 'Public', shared: true }, discord: { username: 'Withdraw this', shared: true },
-    });
-    expect((await shared()).discord.username).toBe('Withdraw this');
-    const entries = (await registry()).entries.map(entry => entry.id === 'discord' ? { ...entry, showOnProfile: false } : entry);
-    await configure({ entries });
-    restore = true;
-    expect((await shared()).discord).toBeUndefined();
-    await page.reload();
-    const edit = page.getByRole('button', { name: 'Edit Profile' });
-    await edit.click();
-    await expect(page.getByRole('group', { name: 'Discord' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Make All Private' }).click();
-    await page.getByRole('group', { name: 'Steam' }).getByRole('checkbox').check();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(edit).toBeVisible();
-    await configure({ undo: true });
-    restore = false;
-    expect(Object.keys(await shared())).toEqual(['steam']);
-    expect((await profile()).platforms.discord).toMatchObject({ username: 'Withdraw this' });
-  } finally {
-    if (restore) await configure({ undo: true });
-    await save(original.displayName, original.platforms);
-    await context.close();
-    await second.close();
-  }
-});
+for (const action of ['make all private and reselect Steam', 'uncheck sharing', 'clear the handle', 'edit the URL']) {
+  test(`a disabled Discord field stays private after the member chooses to ${action}`, async ({ browser }) => {
+    const { context, page, token } = await signedIn(browser, 'member');
+    const { context: second, page: reviewer, token: adminToken } = await signedIn(browser, 'admin');
+    const profile = async () => (await page.request.get('/api/profile')).json();
+    const original = await profile();
+    const save = async (displayName, platforms) => {
+      const response = await page.request.put('/api/profile', {
+        headers: { 'X-CSRF-TOKEN': token }, data: { revision: (await profile()).revision, displayName, platforms },
+      });
+      await expect(response).toBeOK();
+    };
+    const registry = async () => (await reviewer.request.get('/api/platforms')).json();
+    const configure = async change => {
+      const headers = { 'X-CSRF-TOKEN': adminToken };
+      const preview = await reviewer.request.post('/api/platforms/preview', {
+        headers, data: { revision: (await registry()).revision, ...change },
+      });
+      await expect(preview).toBeOK();
+      await expect(await reviewer.request.put('/api/platforms', {
+        headers, data: { token: (await preview.json()).token },
+      })).toBeOK();
+    };
+    const shared = async () => {
+      const result = await reviewer.request.get('/api/profile/members', { params: { name: 'Hidden handle fixture' } });
+      return (await result.json()).members[0].platforms;
+    };
+    let restore = false;
+    try {
+      await save('Hidden handle fixture', {
+        steam: { username: 'Public', shared: true }, discord: { username: 'Withdraw this', shared: true },
+      });
+      expect((await shared()).discord.username).toBe('Withdraw this');
+      const edit = page.getByRole('button', { name: 'Edit Profile' });
+      const discord = page.getByRole('group', { name: 'Discord' });
+      if (action !== 'make all private and reselect Steam') {
+        await page.reload();
+        await edit.click();
+        await expect(discord.getByRole('checkbox')).toBeChecked();
+        if (action === 'uncheck sharing') await discord.getByRole('checkbox').uncheck();
+        if (action === 'clear the handle') await discord.getByLabel('Username').fill('');
+        if (action === 'edit the URL') await discord.getByLabel('Profile URL').fill('unfinished');
+      }
+      const entries = (await registry()).entries.map(entry => entry.id === 'discord' ? { ...entry, showOnProfile: false } : entry);
+      await configure({ entries });
+      restore = true;
+      expect((await shared()).discord).toBeUndefined();
+      if (action === 'make all private and reselect Steam') {
+        await page.reload();
+        await edit.click();
+        await page.getByRole('button', { name: 'Make All Private' }).click();
+        await page.getByRole('group', { name: 'Steam' }).getByRole('checkbox').check();
+      } else {
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await expect(page.getByText('Platform settings changed.', { exact: false })).toBeVisible();
+      }
+      await expect(discord).toHaveCount(0);
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(edit).toBeVisible();
+      await configure({ undo: true });
+      restore = false;
+      expect(Object.keys(await shared())).toEqual(['steam']);
+      const kept = (await profile()).platforms.discord;
+      expect(kept.username).toBe('Withdraw this');
+      expect(kept.url).toBeFalsy();
+      expect(kept.shared).toBeFalsy();
+    } finally {
+      if (restore) await configure({ undo: true });
+      await save(original.displayName, original.platforms);
+      await context.close();
+      await second.close();
+    }
+  });
+}
