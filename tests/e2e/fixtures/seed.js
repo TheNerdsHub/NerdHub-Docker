@@ -54,6 +54,14 @@ games.games.insertMany([
 games.games.insertMany(Array.from({ length: 51 }, (_, index) => ({
   name: 'Local fixture ' + String(index).padStart(2, '0'),
   isFree: true,
+  ...(index === 49 ? {
+    // A PC product and its Xbox website as stored before the platform registry.
+    platformName: 'PC (Windows)', librarySource: 'Xbox',
+    storefronts: [
+      { name: 'Microsoft Store', productId: '9PJ8266BHFWN', url: 'https://www.microsoft.com/en-us/p/-1-/9PJ8266BHFWN', priority: 3, group: 'PC' },
+      { name: 'Xbox', url: 'https://www.xbox.com/en-US/games/store/minecraft-java-edition/9PJ8266BHFWN', priority: 101, group: 'Console' },
+    ],
+  } : {}),
   ...(index === 50 ? {
     storefronts: [
       { name: 'Microsoft', productId: 'pc', url: 'https://www.microsoft.com/store/pc', priority: 0 },

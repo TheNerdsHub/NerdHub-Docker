@@ -72,6 +72,28 @@ test('a free Steam observation from a different region cannot hide a US offer', 
   await expect(rows.filter({ hasText: 'Free' })).toHaveCount(0);
 });
 
+test('the legacy Minecraft product and Xbox website yield one PC listing and one editable destination', async ({ page }) => {
+  const name = 'Local fixture 49';
+  const product = 'https://www.microsoft.com/en-us/p/-1-/9PJ8266BHFWN';
+  await page.goto('/games?q=' + encodeURIComponent(name));
+  const card = page.locator('.game-card').filter({ hasText: name });
+  await expect(card.getByText('PC', { exact: true })).toBeVisible();
+  await expect(card).not.toContainText('Xbox');
+  await card.getByRole('link').first().click();
+  await expect(page.locator('.detail-hero').getByText('PC', { exact: true })).toBeVisible();
+  const section = page.locator('#storefronts');
+  await expect(section.locator('h3')).toHaveText(['First-Party PC']);
+  await expect(section.getByRole('link')).toHaveAttribute('href', product);
+  await expect(section.getByRole('link')).toHaveText('Microsoft Store');
+  const path = '/api/Games/by-id/' + new URL(page.url()).pathname.split('/').at(-1);
+  await signIn(page, 'admin');
+  const response = await page.request.get(path + '/editor');
+  await expect(response).toBeOK();
+  const { edition } = await response.json();
+  expect(edition).toMatchObject({ platformName: 'PC (Windows)', librarySource: 'Xbox',
+    storefronts: [{ storeId: 'microsoft', productId: '9PJ8266BHFWN', url: product }] });
+});
+
 test('a PC edition retains explicit console and PC links through edits, historical offers and restore', async ({ page }) => {
   const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
   await detail(page, 'Local fixture 50');
