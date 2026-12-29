@@ -814,6 +814,77 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('member', 'PUT', alerts, 200, { body: { ...again.settings, enabled: false, targets: [] } });
   });
 
+  test('platform registry preview is revisioned and disabled profile handles survive scans and edits', async () => {
+    const path = '/api/platforms';
+    const preview = path + '/preview';
+    const read = () => get('admin', path + '/admin');
+    const original = await read();
+    const exposed = await get('anon', path);
+    expect(exposed).not.toHaveProperty('labels');
+    expect(exposed.entries.filter(item => item.showOnProfile).map(item => item.id)).toEqual(
+      expect.arrayContaining(['nintendo', 'meta', 'epic', 'battlenet', 'steam', 'discord', 'gog', 'plex', 'playstation', 'xbox']));
+    for (const [actor, expected] of [['anon', 401], ['member', 403], ['bot', 401]]) {
+      await call(actor, 'GET', path + '/admin', expected);
+      await call(actor, 'POST', preview, expected, { body: { revision: original.revision, entries: [] } });
+      await call(actor, 'PUT', path, expected, { body: { token: 'example' } });
+    }
+    const proposed = original.entries.map(entry => entry.id === 'epic'
+      ? { ...entry, aliases: entry.aliases.filter(alias => alias !== 'EGS') }
+      : entry.id === 'nintendo' ? { ...entry, showOnProfile: false } : entry);
+    const body = { revision: original.revision, entries: proposed };
+    await call('admin', 'POST', preview, 400, { csrf: false, body });
+    await call('admin', 'POST', preview, 400, { body: {
+      revision: original.revision,
+      entries: original.entries.concat({ id: 'duplicate', name: 'e.g.s', source: true }),
+    } });
+    const before = await get('member', '/api/profile');
+    const handles = {
+      nintendo: { username: '0000-0123-0456' }, epic: { username: 'Player.01', url: 'https://example.org/epic' },
+      meta: { url: 'https://example.org/meta' }, battlenet: { username: 'Player#0001' },
+    };
+    const save = async (revision, platforms) => (await call('member', 'PUT', '/api/profile', 200,
+      { body: { displayName: before.displayName, revision, platforms } })).json();
+    const scan = async () => {
+      const file = { name: 'review.csv', mimeType: 'text/csv', buffer: Buffer.from(
+        'Name,Sources,Platforms\nHidden,EGS,Retro Scan System\nHidden,EGS,Retro Scan System\nMissing,,Unseen Platform\n') };
+      return (await call('admin', 'POST', '/api/Games/playnite', 200, { multipart: { scanOnly: 'true', file } })).json();
+    };
+    let restore = false;
+    try {
+      const profile = await save(before.revision, handles);
+      expect(profile.platforms).toMatchObject(handles);
+      const first = await post('admin', preview, body);
+      const second = await post('admin', preview, body);
+      expect(first.handles).toBeGreaterThanOrEqual(1);
+      await call('admin', 'PUT', path, 200, { body: { token: first.token } });
+      restore = true;
+      await call('admin', 'PUT', path, 409, { body: { token: second.token } });
+      await call('admin', 'POST', preview, 409, { body });
+      expect((await get('member', '/api/profile')).platforms.nintendo).toBeUndefined();
+      const changed = await save(profile.revision, { ...handles, nintendo: { username: 'discard' }, epic: { username: 'Edited' } });
+      expect(changed.platforms.nintendo).toBeUndefined();
+      expect(await scan()).toMatchObject({ rows: 3, platforms: 2, sources: 1 });
+      await scan();
+      const current = await read();
+      expect(current.labels.filter(item => item.label === 'EGS' && item.platform === 'Retro Scan System'))
+        .toMatchObject([{ games: 1, entryId: null }]);
+      expect(current.labels.find(item => item.label === 'Unseen Platform')).toMatchObject({ games: 1, entryId: null });
+      const undo = await post('admin', preview, { revision: current.revision, undo: true });
+      await call('admin', 'PUT', path, 200, { body: { token: undo.token } });
+      restore = false;
+      expect((await get('member', '/api/profile')).platforms).toMatchObject({
+        nintendo: handles.nintendo, epic: { username: 'Edited' }, battlenet: handles.battlenet, meta: handles.meta,
+      });
+      expect((await read()).labels.find(item => item.label === 'EGS')).toMatchObject({ entryId: 'epic' });
+    } finally {
+      if (restore) {
+        const undo = await post('admin', preview, { revision: (await read()).revision, undo: true });
+        await call('admin', 'PUT', path, 200, { body: { token: undo.token } });
+      }
+      await save((await get('member', '/api/profile')).revision, before.platforms);
+    }
+  });
+
   test('member profile editing is private, revisioned and independent from synced account IDs', async () => {
     const path = '/api/profile';
     for (const actor of ['anon', 'bot', 'production']) await call(actor, 'GET', path, 401);
