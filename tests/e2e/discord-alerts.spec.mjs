@@ -100,6 +100,8 @@ test('Discord DMs require a verified link, respect opt-out and only deliver fres
     expect(after.discord.lastSentAt).toBeTruthy();
     expect(after.inbox).toEqual(first.inbox);
     expect((await claim()).status()).toBe(204);
+    await page.getByRole('button', { name: 'Refresh Alerts' }).click();
+    await expect(page.getByText(/Last DM sent/)).toBeVisible();
 
     // Recreate a target to trigger a genuinely new event for the fixture.
     const again = async () => {
@@ -131,6 +133,22 @@ test('Discord DMs require a verified link, respect opt-out and only deliver fres
 
     await save({ discordDm: true });
     await again();
+    // A new store currency pauses delivery. Opt-out must not require wiping
+    // targets or accepting the new currency. Keep the real opt-out request.
+    await page.route('**' + path, async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), currentCountry: 'ca', currentCurrency: 'CAD' } });
+    });
+    await page.reload();
+    await expect(apply).toBeDisabled();
+    await page.getByRole('button', { name: 'Turn Off Discord DMs' }).click();
+    await expect(page.getByText(/Your price targets are unchanged/)).toBeVisible();
+    expect((await read()).settings).toMatchObject({ discordDm: false, currency: 'USD', targets });
+    expect((await claim()).status()).toBe(204);
+    await page.unroute('**' + path);
+    await save({ discordDm: true });
+    await again();
     await link('disconnect');
     connected = false;
     expect((await claim()).status()).toBe(204);
@@ -143,4 +161,35 @@ test('Discord DMs require a verified link, respect opt-out and only deliver fres
     await admin.close();
     await bot.dispose();
   }
+});
+
+test('a pending DM checkbox cannot follow a refreshed target to another Discord account', async ({ page }) => {
+  await restrictNetwork(page.context());
+  await signIn(page, 'member');
+  const original = await (await page.request.get(path)).json();
+  let current = { ...original, settings: { ...original.settings, enabled: true, discordDm: false, targets, discordLinkRevision: 1 },
+    discord: { status: 'ready', accountSuffix: '1234', subscribed: false } };
+  const writes = [];
+  await page.route('**' + path, async route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      current = { ...current, settings: { ...body, revision: body.revision + 1, discordLinkRevision: 2 },
+        discord: { ...current.discord, accountSuffix: '5678' } };
+    }
+    await route.fulfill({ json: current });
+  });
+  await page.goto('/wishlists?view=alerts');
+  const dm = page.getByLabel('Send Discord DMs');
+  await expect(page.getByText(/ending in 1234/)).toBeVisible();
+  await dm.check();
+  await page.getByRole('button', { name: 'Edit Target for Fixture Alpha' }).click();
+  await expect(page.getByRole('button', { name: 'Refresh Alerts' })).toBeDisabled();
+  await page.getByLabel('Target Price (USD)').fill('17.50');
+  await page.getByRole('button', { name: 'Save Target' }).click();
+  await expect(page.getByText(/ending in 5678/)).toBeVisible();
+  await expect(dm).not.toBeChecked();
+  await page.getByRole('button', { name: 'Save Preferences' }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes.map(item => item.discordDm)).toEqual([false, false]);
 });

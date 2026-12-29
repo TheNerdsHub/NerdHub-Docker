@@ -860,6 +860,10 @@ test.describe('Every registered HTTP endpoint', () => {
     const initial = await get('member', alerts);
     expect(initial.settings.enabled).toBe(false);
     expect(initial.settings.discordDm).toBe(false);
+    await call('bot', 'DELETE', alerts + '/discord', 401);
+    await call('anon', 'DELETE', alerts + '/discord', 401);
+    await call('member', 'DELETE', alerts + '/discord', 400, { csrf: false });
+    await call('member', 'DELETE', alerts + '/discord', 204);
     for (const actor of ['anon', 'member', 'admin', 'production']) {
       await call(actor, 'POST', alerts + '/discord/claim', 401);
       await call(actor, 'POST', alerts + '/discord/complete', 401, { body: {} });
