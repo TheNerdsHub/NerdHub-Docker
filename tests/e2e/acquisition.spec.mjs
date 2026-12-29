@@ -57,7 +57,11 @@ test('an open wishlist rechecks expiring prices without replacing a target draft
 
 test('an older catalog offer appears on sale in Wishlists without qualifying for alerts', async ({ page }) => {
   await signIn(page, 'member');
-  const data = await (await page.request.get('/api/wishlist-deals?search=Alpine&sales=true')).json();
+  const response = await page.request.get('/api/wishlist-deals?search=Alpine&sales=true');
+  const { revision } = await (await page.request.get('/api/catalog/revision')).json();
+  expect(response.headers()['x-catalog-revision']).toBe(revision);
+  expect(response.headers()['cache-control']).toContain('no-store');
+  const data = await response.json();
   expect(data.total).toBe(1);
   const current = data.items[0].offers.find(row => row.offer.store === 'GOG');
   const catalog = await (await page.request.get('/api/Games/201')).json();
@@ -71,6 +75,40 @@ test('an older catalog offer appears on sale in Wishlists without qualifying for
   await expect(card).toContainText('Oldest list sync');
   await expect(card).toContainText('Observed');
   await expect(card).not.toContainText('Older price');
+});
+
+test('a changed catalog revision refreshes an open deal without a wishlist sync or an alert reload', async ({ page }) => {
+  await signIn(page, 'member');
+  let revision = 'first';
+  let dealReads = 0;
+  let alertReads = 0;
+  page.on('request', request => {
+    if (request.url().endsWith('/api/wishlist-deals/alerts')) alertReads++;
+  });
+  await page.route('**/api/catalog/revision', route => route.fulfill({ json: { revision } }));
+  await page.route('**/api/wishlist-deals?*', async route => {
+    dealReads++;
+    const { offer } = timedSale(false);
+    offer.expiry = null;
+    if (revision === 'updated') offer.price = { ...offer.price, final: 500, finalFormatted: '$5.00' };
+    await route.fulfill({ headers: { 'x-catalog-revision': revision }, json: {
+      country: 'us', currency: 'USD', stores: ['GOG'], total: 1, pageSize: 24,
+      items: [{ name: 'Fixture Alpine', appId: 201, interested: ['Player'], inCatalog: true,
+        offers: [{ offer, compatible: false, fresh: false }] }],
+    } });
+  });
+  await page.goto('/wishlists');
+  await page.getByRole('button', { name: 'Deals & Overlap' }).click();
+  const article = page.getByRole('article').filter({ hasText: 'Fixture Alpine' });
+  await expect(article).toContainText('$9.99');
+  await article.getByRole('button', { name: /Set Target Price|Edit Target/ }).click();
+  const price = article.getByLabel('Target Price (USD)');
+  await price.fill('4.75');
+  revision = 'updated';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(article).toContainText('$5.00');
+  await expect(price).toHaveValue('4.75');
+  expect([dealReads, alertReads]).toEqual([2, 1]);
 });
 
 test('a target at capacity supports cancel, validation, conflicts and edits without resetting delivery', async ({ page }) => {
