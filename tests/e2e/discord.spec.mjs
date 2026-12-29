@@ -99,7 +99,14 @@ test('monitoring, quote capture, daily/random quotes, ping, and readiness comman
 
   expect(embed(await runCommand('quotes/findQuote', { search: 'Bot-captured' }, { guild })).fields[0].value).toContain('Bot-captured fixture');
   expect(embed(await runCommand('quotes/randomQuote', {}, { guild })).description).toContain('Bot-captured fixture');
-  expect(embed(await runCommand('quotes/quoteOfTheDay', {}, { guild })).title).toMatch(/quote of the day/i);
+  const textOnly = await runCommand('quotes/quoteOfTheDay', {}, { guild });
+  expect(embed(textOnly).title).toMatch(/quote of the day/i);
+  expect(textOnly[0].files).toBeUndefined();
+  const poster = await runCommand('quotes/quoteOfTheDay', {}, { guild, appPermissions: { has: flag => flag === 32768n } });
+  expect(poster).toHaveLength(1);
+  expect(embed(poster).description).toEqual(embed(textOnly).description);
+  expect(embed(poster).image.url).toBe('attachment://quote-of-the-day.jpg');
+  expect(poster[0].files[0].attachment.length).toBeGreaterThan(10_000);
   expect(await runCommand('utility/ping')).toEqual(['Pong!']);
   const health = embed(await runCommand('utility/checkHealth'));
   expect(health.title).toMatch(/healthy/i);

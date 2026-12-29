@@ -889,6 +889,71 @@ test.describe('Every registered HTTP endpoint', () => {
     }
   });
 
+  test('daily poster rechecks the guild, speaker aliases, archival and deletion before a cache hit', async () => {
+    const path = '/api/Quotes/daily/poster';
+    const guildId = '200000000000000085';
+    const params = { guildId };
+    const other = '200000000000000084';
+    const ids = [];
+    const quote = async (guildId, messageId, person) => {
+      const saved = await post('bot', '/api/Quotes', {
+        guildId, messageId, quoteText: 'Look up!', quotedPersons: [person], submitter: 'Fixture',
+      }, 201);
+      ids.push(saved.id);
+    };
+    async function version() {
+      const response = await call('bot', 'GET', '/api/Quotes/daily', 200, { params });
+      const token = response.headers()['x-nerdhub-poster'];
+      expect(token).toMatch(/^[A-F0-9]{64}$/);
+      return { 'X-NerdHub-Poster': token };
+    }
+    const read = async (headers, status = 200) => {
+      const result = await call('bot', 'GET', path, status, { params, headers });
+      if (status === 200) {
+        expect(result.headers()['content-type']).toBe('image/jpeg');
+        expect(result.headers()['cache-control']).toContain('no-store');
+        const bytes = await result.body();
+        expect(bytes.length).toBeGreaterThan(10_000);
+        return bytes;
+      }
+    };
+    const source = 'Poster Test Name';
+    const rename = async target => {
+      const route = '/api/Quotes/speakers';
+      const { revision } = await get('admin', route);
+      await call('admin', 'PUT', route, 200, { body: { revision, source, target } });
+    };
+    const archive = archived => call('admin', 'PUT', '/api/Quotes/archive', 200,
+      { body: { ids: [ids[0]], archived } });
+    let merged = false;
+    try {
+      await quote(guildId, '9101', source);
+      await quote(other, '9102', 'New Poster Name');
+      for (const role of ['anon', 'admin', 'member', 'production']) await call(role, 'GET', path, 401, { params });
+      await call('bot', 'GET', path, 400, { params });
+      const before = await version();
+      const original = await read(before);
+      expect((await read(before)).equals(original)).toBe(true);
+      await call('bot', 'GET', path, 409, { params: { guildId: other }, headers: before });
+      await rename('New Poster Name');
+      merged = true;
+      await read(before, 409);
+      expect((await read(await version())).equals(original)).toBe(false);
+      await rename(null);
+      merged = false;
+      await archive(true);
+      await read(before, 404);
+      await archive(false);
+      expect((await read(before)).equals(original)).toBe(true);
+      await call('admin', 'DELETE', '/api/Quotes/{id}', 204, { path: { id: ids[0] } });
+      ids.shift();
+      await read(before, 404);
+    } finally {
+      if (merged) await rename(null);
+      for (const id of ids) await call('admin', 'DELETE', '/api/Quotes/{id}', 204, { path: { id } });
+    }
+  });
+
   test('only admins can archive and restore, and a hidden daily pick is replaced immediately', async () => {
     const guildId = '200000000000000089';
     const first = {
