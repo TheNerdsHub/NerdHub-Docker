@@ -147,6 +147,59 @@ test('Collapse All includes unloaded groups, preserves selection and resets for 
   await expect(page.getByRole('group', { name: 'Quote Groups' })).toHaveCount(0);
 });
 
+test('shared quote URLs preserve grouping, filters and sorting through a new session and Back', async ({ page, browser }) => {
+  await signIn(page, 'member');
+  await page.goto('/quotes?q=Seed+quote&channels=lounge');
+  const group = (tab, name) => tab.getByRole('group', { name: 'Group Quotes' }).getByRole('button', { name });
+  const sort = (tab, name) => tab.getByRole('group', { name: 'Sort Quotes' }).getByRole('button', { name });
+  await group(page, 'Channel').click();
+  await expect(group(page, 'Channel')).toHaveAttribute('aria-pressed', 'true');
+  await sort(page, 'Submitter').click();
+  await sort(page, 'Submitter').click();
+  await expect(page).toHaveURL(url => url.searchParams.get('descending') === 'false');
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    await restrictNetwork(context);
+    const fresh = await context.newPage();
+    await signIn(fresh, 'member');
+    await fresh.addInitScript(() => localStorage.setItem('nerdhub-quotes', JSON.stringify({
+      sort: 'quoteCount', descending: true, search: 'Local only', channels: ['general'],
+      persons: [], submitters: [], from: '', through: '',
+    })));
+    for (const view of ['Grid', 'Table', 'Kanban']) {
+      await page.getByRole('tab', { name: view }).click();
+      await expect(page.getByRole('tab', { name: view })).toHaveAttribute('aria-selected', 'true');
+      const shared = new URL(page.url());
+      expect(shared.searchParams.get('groupBy')).toBe('channel');
+      await fresh.goto(shared.href);
+      await expect(fresh.getByRole('tab', { name: view })).toHaveAttribute('aria-selected', 'true');
+      await expect(group(fresh, 'Channel')).toHaveAttribute('aria-pressed', 'true');
+      await expect(sort(fresh, 'Submitter')).toContainText('↑');
+      await expect(fresh.getByRole('searchbox')).toHaveValue('Seed quote');
+      await expect(fresh.getByRole('tabpanel').getByRole('heading', { name: 'lounge' })).toBeVisible();
+      await expect(fresh.getByRole('button', { name: 'lounge ×' })).toBeVisible();
+    }
+    await fresh.getByRole('link', { name: 'Permalink' }).first().click();
+    await expect(fresh).toHaveURL(url => url.searchParams.has('quote') && !url.searchParams.has('groupBy'));
+    await fresh.goBack();
+    await expect(group(fresh, 'Channel')).toHaveAttribute('aria-pressed', 'true');
+    await expect(fresh.getByRole('tabpanel').getByRole('heading', { name: 'lounge' })).toBeVisible();
+    await fresh.goForward();
+    await expect(fresh.getByRole('link', { name: 'Permalink' })).toHaveCount(1);
+    await fresh.goto(new URL('/quotes?view=missing&groupBy=bad', page.url()).href);
+    await expect(group(fresh, 'Person')).toHaveAttribute('aria-pressed', 'true');
+    await expect(fresh.getByRole('tab', { name: 'Grid' })).toHaveAttribute('aria-selected', 'true');
+    await fresh.goto(new URL('/quotes?groupBy=channel&sort=quoteCount', page.url()).href);
+    await expect(group(fresh, 'Person')).toHaveAttribute('aria-pressed', 'true');
+    await group(fresh, 'Submitter').click();
+    await expect(fresh).toHaveURL(url => url.searchParams.get('groupBy') === 'submitter' && !url.searchParams.has('sort'));
+    await sort(fresh, 'Number of Quotes').click();
+    await expect(fresh).toHaveURL(url => url.searchParams.get('groupBy') === 'quotedPersons');
+  } finally {
+    await context.close();
+  }
+});
+
 test('active quotee filters refresh after the last quote is archived or restored', async ({ page }) => {
   const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
   const person = 'Archive Filter Fixture';
