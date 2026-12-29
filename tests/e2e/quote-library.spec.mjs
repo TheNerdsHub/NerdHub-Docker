@@ -3,6 +3,31 @@ import { restrictNetwork, secondDiscordId, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
+test('Home refreshes the daily quote at server midnight UTC only while a member is viewing it', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-23T12:00:00Z') });
+  let reads = 0;
+  await page.route('**/api/Quotes/daily', route => route.fulfill({
+    headers: { date: ++reads === 1 ? 'Wed, 03 Apr 2024 23:59:30 GMT' : 'Thu, 04 Apr 2024 00:00:01 GMT' },
+    json: { quoteText: 'Daily pick ' + reads, quotedPersons: ['Sam'], submitter: 'Logger', timestamp: '2024-02-01T00:00:00Z' },
+  }));
+  const daily = page.locator('.daily');
+  await page.goto('/');
+  await expect(daily.getByRole('button', { name: 'Sign In to See the Quote' })).toBeVisible();
+  expect(reads).toBe(0);
+  await signIn(page, 'member');
+  await expect(daily.locator('blockquote')).toHaveText('"Daily pick 1"');
+  await page.clock.fastForward(20_000);
+  await expect(daily.locator('blockquote')).toHaveText('"Daily pick 1"');
+  await page.clock.fastForward(11_000);
+  await expect(daily.locator('blockquote')).toHaveText('"Daily pick 2"');
+  await page.getByRole('link', { name: 'Browse Games', exact: true }).click();
+  await expect(page).toHaveURL(/\/games$/);
+  await expect(daily).toHaveCount(0);
+  await page.clock.fastForward(86_400_000);
+  await expect(page.locator('#site-nav a[href="/profile"]')).toBeAttached();
+  expect(reads).toBe(2);
+});
+
 test('the daily quote keeps the dialogue and logger when its last attribution is removed', async ({ page }) => {
   const quoteText = 'Alex: "Did we save?"\nJo: "We did."';
   await page.route('**/api/Quotes/daily', route => route.fulfill({ json: {
