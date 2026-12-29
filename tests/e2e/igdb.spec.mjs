@@ -158,6 +158,29 @@ test('a preview binds the edition and revision, keeps overrides through a relink
   expect((await call(item(id))).portraitImage).toBe(plan.portrait.url);
 });
 
+test('a legacy binary header without override flags survives relinking until an explicit restore', async ({ page }) => {
+  const { call, draft, edit, preview } = await admin(page);
+  const id = editionId(4);
+  const original = await draft(id);
+  expect(original.manualFields).toContain('headerImage');
+  expect(original.edition.headerImage).toBe(item(id) + '/cover');
+  const bytes = async () => (await page.request.get(original.edition.headerImage)).body();
+  expect(await bytes()).toEqual(Buffer.from([1, 2, 3]));
+  const target = 970100;
+  const plan = await preview(id, original.edition.editRevision, target);
+  expect(plan.manualFields).toContain('headerImage');
+  await call(link(id), 204, { igdbId: target, previewToken: plan.previewToken });
+  const linked = await draft(id);
+  expect(linked.edition.headerImage).toBe(original.edition.headerImage);
+  expect(await bytes()).toEqual(Buffer.from([1, 2, 3]));
+  expect(linked.defaults.headerImage).toBe(plan.header.url);
+  await edit(id, linked.edition.editRevision, { restoreFields: ['headerImage'] });
+  const restored = await draft(id);
+  expect(restored.edition.headerImage).toBe(plan.header.url);
+  expect(restored.manualFields).not.toContain('headerImage');
+  expect((await page.request.get(original.edition.headerImage)).status()).toBe(404);
+});
+
 test('a failed artwork request, provider preview or combined edit preserves the previous edition', async ({ page }) => {
   const { call, draft, edit, preview } = await admin(page);
   const id = editionId(20);
