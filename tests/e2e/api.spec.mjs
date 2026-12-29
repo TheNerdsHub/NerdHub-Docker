@@ -905,7 +905,27 @@ test.describe('Every registered HTTP endpoint', () => {
     const updated = await (await call('member', 'PUT', path, 200, { body })).json();
     expect(updated).toMatchObject({ id: original.id, displayName: body.displayName, platforms: body.platforms });
     await call('member', 'PUT', path, 409, { body });
-    await call('member', 'PUT', path, 200, { body: { ...body, revision: updated.revision, platforms: {} } });
+    const directory = '/api/profile/members';
+    const search = name => get('admin', directory, { params: { name } });
+    expect((await search(body.displayName)).members).toEqual([]);
+    const published = await (await call('member', 'PUT', path, 200, { body: {
+      ...body, revision: updated.revision, platforms: {
+        ...body.platforms, steam: { ...body.platforms.steam, shared: true },
+      },
+    } })).json();
+    for (const actor of ['anon', 'bot', 'production']) await call(actor, 'GET', directory, 401);
+    const result = await call('admin', 'GET', directory, 200, { params: { name: 'FIXTURE NAME' } });
+    expect(result.headers()['cache-control']).toContain('no-store');
+    expect(await result.json()).toEqual({
+      members: [{ displayName: body.displayName, platforms: { steam: body.platforms.steam } }], hasMore: false,
+    });
+    for (const name of ['.*', 'Friendly Name', 'member@example.test'])
+      expect((await search(name)).members).toEqual([]);
+    const hidden = await (await call('member', 'PUT', path, 200, {
+      body: { ...body, revision: published.revision },
+    })).json();
+    expect((await search(body.displayName)).members).toEqual([]);
+    await call('member', 'PUT', path, 200, { body: { ...body, revision: hidden.revision, platforms: {} } });
     expect((await get('member', path)).platforms).toEqual({});
     expect(await get('admin', path)).toEqual(admin);
     expect(await get('admin', '/api/Games/get-all-usernames')).toEqual(mappings);
