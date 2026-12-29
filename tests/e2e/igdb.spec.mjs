@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
-import { coverPng, firstSteamId, identity, restrictNetwork, signIn } from './support.mjs';
+import { app, coverPng, firstSteamId, identity, restrictNetwork, signIn } from './support.mjs';
 
 test.skip(!process.env.E2E_IGDB, 'Run separately with ./tests/e2e/run.sh --igdb');
 const metadata = '/api/Games/metadata';
@@ -531,4 +531,52 @@ test('an admin chooses the matching title and previews credited SteamGridDB art 
   await expect(page.getByText(/Portrait by Blue Moon/)).toBeVisible();
   await expect.poll(() => page.locator('.detail-hero > img').evaluate(element => element.naturalWidth)).toBe(920);
   expect(remote).toEqual([]);
+});
+
+test('a member adds an IGDB mod once and the parent ID leads admins to its base game', async ({ page, browser, browserName }) => {
+  const headers = { 'X-CSRF-TOKEN': await signIn(page, 'member') };
+  const reviewer = await browser.newPage({ baseURL: app, ignoreHTTPSErrors: true });
+  await restrictNetwork(reviewer.context(), urls);
+  const review = await admin(reviewer);
+  const submit = '/api/Games/submissions';
+  const suggestions = '/api/Games/merge-suggestions?modsOnly=true';
+  let id;
+  try {
+    await page.setViewportSize({ width: 320, height: 760 });
+    await page.goto('/games/add');
+    await page.getByLabel('Add From').selectOption('igdb');
+    const query = page.getByLabel('Search IGDB by Title');
+    await query.fill('Night Crossing');
+    await query.press('Enter');
+    await page.getByRole('button', { name: /Night Crossing · 970102 .*Mod/ }).click();
+    const save = page.getByRole('button', { name: 'Add to Library' });
+    await expect(page.getByLabel('Add me as an owner')).toBeChecked();
+    const saved = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(submit));
+    await save.click();
+    const response = await saved;
+    expect(response.status(), await response.text()).toBe(201);
+    id = (await response.json()).id;
+    expect(await (await page.request.get(item(id))).json()).toMatchObject({
+      name: 'Night Crossing', igdbId: 970102, ownerCount: 1, manualOwners: [{ name: 'fixture-member' }],
+    });
+    await page.getByLabel('Add From').selectOption('igdb');
+    await page.getByLabel('IGDB ID').fill('970102');
+    const matches = page.getByRole('region', { name: 'Did you mean?' });
+    await expect(matches).toContainText('Same IGDB ID');
+    await expect(matches.getByRole('link', { name: 'Night Crossing' })).toHaveAttribute('href', '/games/' + id);
+    await expect(save).toBeDisabled();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    await matches.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: '/artifacts/' + browserName + '-mod-submission.png', animations: 'disabled' });
+    expect((await page.request.post(submit, { headers, multipart: { IgdbId: '970102' } })).status()).toBe(409);
+    expect((await page.request.get(suggestions)).status()).toBe(403);
+    const result = await review.call(suggestions);
+    expect(result.items.find(row => row.source.id === id)).toMatchObject({
+      target: { id: editionId(17) },
+      mod: { evidence: 'igdb', edition: { id, igdbId: 970102 }, baseEdition: { id: editionId(17), igdbId: 970017 } },
+    });
+  } finally {
+    if (id) await expect(await reviewer.request.delete(item(id), { headers: review.headers })).toBeOK();
+    await reviewer.close();
+  }
 });

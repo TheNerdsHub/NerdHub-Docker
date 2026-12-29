@@ -10,6 +10,7 @@ function game(id) {
   return {
     id, name, slug: name.toLowerCase().replaceAll(' ', '-'), summary: name + ' summary.',
     first_release_date: 1704067200, game_type: { type: id === 970101 ? 'Edition' : 'Main Game' },
+    ...(id === 970102 ? { name: 'Night Crossing', slug: 'night-crossing', game_type: { type: 'Mod' }, parent_game: 970017 } : {}),
     platforms: [platform],
     genres: [{ id: 9, name: 'Puzzle' }],
     involved_companies: [
@@ -70,6 +71,7 @@ export async function serveIgdb(request, response, url, { json, form, observatio
     const matches = query.includes('search "Polaris";');
     return json(response, [
       { name: 'editions', result: matches ? [game(970101)] : [] },
+      { name: 'other', result: query.includes('search "Night Crossing";') ? [game(970102)] : [] },
       { name: 'main', result: matches ? [game(970100)] : [] },
     ]);
   }
@@ -81,7 +83,7 @@ export async function serveIgdb(request, response, url, { json, form, observatio
   observations.push({ kind: 'igdb-games', ids, fields });
   // The last edition is listed in batches but fails on a fresh single-title lookup.
   if (match[2] === '970020') return json(response, { error: 'fixture_unavailable' }, 503);
-  const titles = ids.filter(id => (id >= 970000 && id <= 970020) || id === 970100 || id === 970101);
+  const titles = ids.filter(id => (id >= 970000 && id <= 970020) || id === 970100 || id === 970101 || id === 970102);
   return json(response, titles.reverse().map(id => {
     const data = game(id);
     return Object.fromEntries(Object.entries(data).filter(([key]) =>
