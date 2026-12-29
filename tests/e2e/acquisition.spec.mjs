@@ -3,6 +3,58 @@ import { restrictNetwork, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
+// The browser clock is deliberately different from the API's Date header.
+function timedSale(expired) {
+  return {
+    headers: { date: expired ? 'Wed, 03 Apr 2024 12:01:00 GMT' : 'Wed, 03 Apr 2024 12:00:00 GMT' },
+    offer: { store: 'GOG', country: 'us', current: !expired, status: expired ? 'expired' : 'priced',
+      price: { currency: 'USD', final: 999, discountPercent: 60, finalFormatted: '$9.99' },
+      observedAt: '2024-04-03T12:00:00Z', expiry: '2024-04-03T12:00:30Z' },
+  };
+}
+
+test('an open game switches to the next offer at expiry without waiting for a catalog edit', async ({ page }) => {
+  await page.clock.install();
+  let reads = 0;
+  await page.route('**/api/Games/201', async route => {
+    const { headers, offer } = timedSale(++reads > 1);
+    const steamOffer = { store: 'Steam', current: true, status: 'priced', country: 'us',
+      price: { currency: 'USD', final: 1299, finalFormatted: '$12.99' } };
+    await route.fulfill({ headers, json: { name: 'Fixture Alpine', appid: 201, ownerCount: 0, steamOffer,
+      bestOffer: offer.current ? offer : steamOffer,
+      listings: [steamOffer, offer].map(row => ({ store: { name: row.store, group: 'First-Party PC' }, offer: row })) } });
+  });
+  await page.goto('/games/201');
+  await expect(page.locator('.pricing')).toContainText('$9.99');
+  await page.clock.fastForward(31_000);
+  await expect(page.locator('.pricing')).toContainText('$12.99');
+  await expect(page.locator('#storefronts')).toContainText('Expired');
+  expect(reads).toBe(2);
+});
+
+test('an open wishlist rechecks expiring prices without replacing a target draft', async ({ page }) => {
+  await signIn(page, 'member');
+  await page.clock.install();
+  let reads = 0;
+  await page.route('**/api/wishlist-deals?*', async route => {
+    const { headers, offer } = timedSale(++reads > 1);
+    await route.fulfill({ headers, json: { country: 'us', currency: 'USD', stores: ['GOG'], pageSize: 24, total: 1,
+      items: [{ name: 'Fixture Alpine', appId: 201, interested: ['Player'], inCatalog: true,
+        offers: [{ offer, compatible: false, fresh: false }] }] } });
+  });
+  await page.goto('/wishlists');
+  await page.getByRole('button', { name: 'Deals & Overlap' }).click();
+  const game = page.getByRole('article').filter({ hasText: 'Fixture Alpine' });
+  await expect(game).toContainText('$9.99');
+  await game.getByRole('button', { name: /Set Target Price|Edit Target/ }).click();
+  const price = game.getByLabel('Target Price (USD)');
+  await price.fill('8.50');
+  await page.clock.fastForward(31_000);
+  await expect(game).toContainText('Expired');
+  await expect(price).toHaveValue('8.50');
+  expect(reads).toBe(2);
+});
+
 test('an older catalog offer appears on sale in Wishlists without qualifying for alerts', async ({ page }) => {
   await signIn(page, 'member');
   const data = await (await page.request.get('/api/wishlist-deals?search=Alpine&sales=true')).json();
