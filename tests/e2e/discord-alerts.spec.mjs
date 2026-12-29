@@ -108,12 +108,29 @@ test('Discord DMs require a verified link, respect opt-out and only deliver fres
       await save({ targets: [] });
       await save({ targets });
     };
+    // Run the compiled bot against the actual queue, replacing only Discord's transport.
+    const { deliverPriceAlerts } = await import('/bot/dist/services/priceAlerts.js');
+    const sent = [];
+    const discord = { isReady: () => true, users: { send: async (id, options) => sent.push({ id, options }) } };
+    await again();
+    await deliverPriceAlerts(discord);
+    await deliverPriceAlerts(discord);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ id: firstDiscordId, options: {
+      enforceNonce: true, nonce: expect.stringMatching(/^[a-f0-9]{24}$/), allowedMentions: { parse: [] },
+    } });
+    expect(sent[0].options.content).toContain('Fixture Alpha');
+    expect(sent[0].options.content).toContain((amount / 100).toFixed(2) + ' USD');
+    expect(sent[0].options.content).toContain('https://hub.example.org/community/wishlists?view=alerts');
+    expect((await read()).discord.status).toBe('ready');
     await again();
     await page.reload();
     await expect(dm).toBeChecked();
     await dm.uncheck();
     await apply.click();
     await expect.poll(async () => (await read()).settings.discordDm).toBe(false);
+    await deliverPriceAlerts(discord);
+    expect(sent).toHaveLength(1);
     expect((await claim()).status()).toBe(204);
     await save({ discordDm: true });
     expect((await claim()).status()).toBe(204); // No replay of old website alerts.
