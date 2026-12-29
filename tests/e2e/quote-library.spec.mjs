@@ -233,6 +233,78 @@ test('active quotee filters refresh after the last quote is archived or restored
   }
 });
 
+test('admins preview one speaker correction, cancel safely and reload after a conflicting archived edit', async ({ page }) => {
+  const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+  const first = 'Alex: "Hello Jo"\nJo: "Hi Alex"\nALEX: "Ambiguous"';
+  const saved = await page.request.post('/api/Quotes', { headers, data: {
+    quoteText: first, quotedPersons: ['Alex', 'Jo', 'Spurious'], submitter: 'Original logger',
+  } });
+  await expect(saved).toBeOK();
+  const { id } = await saved.json();
+  const path = '/api/Quotes/' + id + '/speakers';
+  const read = async () => (await page.request.get(path)).json();
+  const dialog = page.getByRole('dialog');
+  const button = name => page.getByRole('button', { name, exact: true });
+  try {
+    await page.goto('/quotes?quote=' + id);
+    await button('Edit Quotes').click();
+    await button('Reassign Speakers').click();
+    await dialog.getByLabel('Replace Alex').fill('Sam');
+    await button('Preview Changes').click();
+    await expect(dialog.getByText('Updated dialogue labels on lines 1.')).toBeVisible();
+    await expect(dialog.getByRole('status')).toContainText('Review the labels on lines 3');
+    await button('Cancel').click();
+    expect(await read()).toMatchObject({ revision: 0, quoteText: first });
+    await button('Reassign Speakers').click();
+    await expect(dialog.getByLabel('Replace Alex')).toHaveValue('Alex');
+    await dialog.getByLabel('Replace Alex').fill(' Sam ');
+    await button('Remove Speaker 3').click();
+    await button('Add Speaker').click();
+    await dialog.getByLabel('New Speaker').fill('Pat');
+    await button('Preview Changes').click();
+    await expect(dialog.getByText('Stored names · Sam, Jo, Pat')).toBeVisible();
+    await button('Confirm Reassignment').click();
+    await expect(page.getByText('Updated speakers for one quote.')).toBeVisible();
+    const corrected = 'Sam: "Hello Jo"\nJo: "Hi Alex"\nALEX: "Ambiguous"';
+    await expect(page.locator('article blockquote')).toHaveText(corrected);
+    await expect(page.locator('article')).toContainText('Logged By: Original logger');
+    await expect(await page.request.put('/api/Quotes/archive', { headers, data: { ids: [id], archived: true } })).toBeOK();
+
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto('/quotes?archived=true&quote=' + id);
+    await button('Edit Quotes').click();
+    await button('Reassign Speakers').click();
+    await dialog.getByLabel('Replace Sam').fill('Chris');
+    await button('Preview Changes').click();
+    await expect(button('Confirm Reassignment')).toBeVisible();
+    expect(await dialog.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    const { aliasRevision } = await read();
+    const conflict = await page.request.post(path + '/preview', { headers, data: {
+      revision: 1, aliasRevision, updateDialogue: true,
+      speakers: [{ sourceIndex: 0, name: 'Sam' }, { sourceIndex: 1, name: 'Jo' }],
+    } });
+    await expect(conflict).toBeOK();
+    await expect(await page.request.patch(path, {
+      headers, data: { revision: 1, token: (await conflict.json()).token },
+    })).toBeOK();
+    await button('Confirm Reassignment').click();
+    await expect(dialog.getByRole('alert')).toContainText('changed');
+    await button('Reload').click();
+    await expect(dialog.getByLabel('Replace Sam')).toHaveValue('Sam');
+    await dialog.getByLabel('Replace Sam').fill('Chris');
+    await dialog.getByLabel('Update matching dialogue labels').uncheck();
+    await button('Preview Changes').click();
+    await expect(dialog.getByRole('status')).toContainText('lines 1, 3');
+    await button('Confirm Reassignment').click();
+    await expect(page.getByText('Updated speakers for one quote.')).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Chris, Jo' })).toBeVisible();
+    expect(await read()).toMatchObject({ revision: 3, archived: true, quoteText: corrected });
+  } finally {
+    await page.request.delete('/api/Quotes/' + id, { headers });
+  }
+});
+
 test('a conversation has a single permalink and one selection across both speakers', async ({ page }) => {
   const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
   const quoteText = 'Shared conversation with two speakers';
