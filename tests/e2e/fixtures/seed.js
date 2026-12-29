@@ -30,7 +30,8 @@ games.games.insertMany([
   { appid: 201, name: 'Fixture Alpine', genres: [{ description: 'Adventure' }],
     priceOverview: price(1299, '$12.99'), platforms: { windows: true }, ownedBy: { steamId: [first] },
     usPrices: { checkedAt: date, stale: false, offers: [
-      { store: { name: 'GOG', productId: 'alpine', url: 'https://www.gog.com/game/alpine', priority: 2 },
+      // The configured seller has been renamed and the original alias removed.
+      { store: { name: 'Former seller label', storeId: 'gog', productId: 'alpine', url: 'https://www.gog.com/game/alpine', priority: 2 },
         price: price(999, '$9.99', 60), expiry: new Date(Date.now() + 86400000) },
     ] } },
   { appid: 202, name: 'Fixture Free', isFree: true, priceObservation: { status: 'free', country: 'us', checkedAt: date, observedAt: date }, platforms: { windows: true }, notes: '   ' },
@@ -41,7 +42,7 @@ games.games.insertMany([
   { appid: 205, name: 'Fixture Blocklisted', isFree: true,
     priceObservation: { status: 'free', country: 'ca', checkedAt: date, observedAt: date },
     usPrices: { checkedAt: date, stale: false, offers: [
-      { store: { name: 'GOG', url: 'https://www.gog.com/game/fixture-205', priority: 2 },
+      { store: { name: 'Legacy display name', providerSource: 'GOG.com', url: 'https://www.gog.com/game/fixture-205', priority: 2 },
         price: price(1299, '$12.99'), expiry: null },
     ] } }
 ].map(game => ({

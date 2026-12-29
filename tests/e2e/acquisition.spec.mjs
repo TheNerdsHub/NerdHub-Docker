@@ -66,6 +66,12 @@ test('an older catalog offer appears on sale in Wishlists without qualifying for
   const current = data.items[0].offers.find(row => row.offer.store === 'GOG');
   const catalog = await (await page.request.get('/api/Games/201')).json();
   expect(current.offer).toEqual(catalog.bestOffer);
+  for (const path of ['/api/catalog?search=Alpine&onlyOnSale=true', '/api/catalog?search=201&sort=price', '/api/catalog/featured']) {
+    const body = await (await page.request.get(path)).json();
+    const card = (body.items ?? body).find(row => row.appid === 201);
+    expect(card).toMatchObject({ priceStore: current.offer.store, priceOverview: { final: current.offer.price.final } });
+    expect(card).not.toHaveProperty('priceSource');
+  }
   expect(current.fresh).toBe(false);
   await page.goto('/wishlists');
   await page.getByRole('button', { name: 'Deals & Overlap' }).click();
