@@ -66,10 +66,14 @@ test('the theme switch and scrollbars follow the saved theme and motion preferen
   const thumb = async () => {
     // Keep the pointer off the scrollbar so comparisons use its resting color.
     await page.getByRole('heading', { name: 'Game Library' }).hover();
-    return page.locator('html').evaluate(el => getComputedStyle(el, '::-webkit-scrollbar-thumb').backgroundColor);
+    return page.locator('html').evaluate(el => CSS.supports('selector(::-webkit-scrollbar)')
+      ? getComputedStyle(el, '::-webkit-scrollbar-thumb').backgroundColor
+      : getComputedStyle(el).scrollbarColor);
   };
   await expect(orb).toHaveCSS('transition-duration', /0\.45s/);
   const darkThumb = await thumb();
+  expect(darkThumb).toBeTruthy();
+  expect(darkThumb).not.toBe('auto');
   expect(darkThumb).not.toBe('rgba(0, 0, 0, 0)');
   await theme.click();
   await expect(theme).toHaveAccessibleName('Use Dark Theme');
