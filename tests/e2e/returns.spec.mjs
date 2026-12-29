@@ -372,27 +372,64 @@ for (const width of [375, 1280]) {
       await expect(page.getByLabel('First fixture player')).toBeChecked();
       await expect(page.getByRole('button', { name: 'Remove Fixture Alpha' })).toBeVisible();
     }
-    expect(posts).toHaveLength(3);
+    await page.goForward();
+    await expect(page.getByRole('link', { name: 'Back to Game Night' })).toBeVisible();
+    await page.goBack();
+    await expect(card.getByRole('link', { name: 'Fixture Alpha' })).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Remove Fixture Alpha' })).toBeVisible();
+    expect(posts).toHaveLength(4);
     for (const req of posts) {
       expect(req.url()).toContain('/plan?');
       expect(req.postDataJSON()).not.toHaveProperty('systems');
     }
-    expect(posts[2].postDataJSON().checkPicks).toHaveLength(1);
+    for (const req of posts.slice(1)) expect(req.postDataJSON().checkPicks).toHaveLength(1);
   });
 
-  test(`one return restores the catalog after a section jump and wishlist filters at ${width}`, async ({ page }) => {
+  test(`direct achievement links and later catalog batches return in one action at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 667 });
-    await signIn(page, 'member');
     await page.route('**/api/steam/games/200/achievements', route =>
       route.fulfill({ json: [{ id: '1', name: 'A first step', hidden: false }] }));
-    await page.goto('/games?q=Alpha');
+    await page.goto('/games/200#achievements');
+    await expect(page.locator('#achievements')).toBeInViewport();
+    const back = page.getByRole('link', { name: 'Back to Catalog' });
+    await expect(back).toHaveAttribute('href', '/games');
+    await back.click();
+    await expect(page).toHaveURL(app + '/games');
+
+    // Reverse name order puts Alpha behind the 51 Local fixture titles.
+    await page.goto('/games?q=fixture&sort=name&descending=true&hideNoPrice=false');
     const card = page.locator('.game-card a[href="/games/200"]');
+    await expect(page.locator('.game-card')).toHaveCount(48);
+    await expect(card).toHaveCount(0);
+    await page.locator('.load-zone').scrollIntoViewIfNeeded();
+    const y = await center(card);
+    expect(y).toBeGreaterThan(667);
+    const origin = new URL(page.url());
     await card.click();
     await page.getByRole('link', { name: 'Achievements', exact: true }).click();
     await expect(page).toHaveURL(/#achievements$/);
-    await page.getByRole('link', { name: 'Back to Catalog' }).click();
-    await expect(page).toHaveURL(/games\?q=Alpha$/);
-    await expect(card).toBeFocused();
+    await expect(page.locator('#achievements')).toBeInViewport();
+    await expect(back).toHaveAttribute('href', origin.pathname + origin.search);
+    const [newTab] = await Promise.all([
+      page.context().waitForEvent('page'), back.click({ modifiers: ['ControlOrMeta'] }),
+    ]);
+    await expect(newTab).toHaveURL(origin.href);
+    await newTab.close();
+    await expect(page).toHaveURL(/\/games\/200#achievements$/);
+    await back.click();
+    await expect(page).toHaveURL(origin.href);
+    await expectReturn(page, card, y);
+    await expect(card).toHaveCount(1);
+    await page.goForward();
+    await expect(page).toHaveURL(/\/games\/200#achievements$/);
+    await expect(back).toHaveAttribute('href', origin.pathname + origin.search);
+    await page.goBack();
+    await expectReturn(page, card, y);
+  });
+
+  test(`one return restores wishlist filters at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 667 });
+    await signIn(page, 'member');
     await page.goto('/wishlists');
     await page.getByRole('button', { name: 'Deals & Overlap' }).click();
     const search = page.getByPlaceholder('Search Wishlists');
