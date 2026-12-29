@@ -17,3 +17,6 @@ services:
   tests:
     environment:
       E2E_IGDB: "1"
+    volumes:
+      - ${E2E_BACKEND_CONTEXT}/docs/artwork-preview.html:/review/artwork-preview.html:ro
+      - ${E2E_BACKEND_CONTEXT}/docs/igdb-sample.json:/review/igdb-sample.json:ro

@@ -77,7 +77,7 @@ Only correctness checks affect the exit status. Timings depend on the host.
 
 ## Isolated IGDB artwork and relinking
 
-Run `./tests/e2e/run.sh --igdb` for Chromium or `./tests/e2e/run.sh --igdb --browser webkit` for WebKit.
+Run `./tests/e2e/run.sh --igdb` for Chromium. Append `--browser webkit` or `--browser firefox` to run the same checks in WebKit or Firefox.
 This overlay enables the app’s IGDB integration with fixture credentials and local TLS aliases for Twitch,
 IGDB and the image hosts. The standard suite keeps the provider disabled. Both use the internal Compose network.
 
@@ -85,6 +85,9 @@ Twenty synthetic linked titles cover PC and console artwork, screenshots, portra
 images. A separate title simulates an outage on a single-game lookup. Tests check paging, image dimensions,
 protected uploads and Steam headers, revision-bound previews, relinking and individual restores. The
 `igdb-sample.json` artifact can be opened with the backend checkout’s `docs/artwork-preview.html`.
+The overlay mounts the page and its sample read-only, compares the sample to the API response and checks
+the offline download for all seven proposed changes and a single selection. If the fixture intentionally
+changes, review the generated file before updating `docs/igdb-sample.json` in the backend checkout.
 The fixture IDs and image paths are synthetic. They cannot measure provider coverage in a real catalog.
 
 ## Recovery, performance and release checks

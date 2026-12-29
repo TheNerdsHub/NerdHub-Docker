@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { coverPng, firstSteamId, identity, restrictNetwork, signIn } from './support.mjs';
 
 test.skip(!process.env.E2E_IGDB, 'Run separately with ./tests/e2e/run.sh --igdb');
@@ -26,6 +26,38 @@ async function admin(page) {
   const preview = (id, revision, igdbId, status = 200) =>
     call(link(id) + '-preview', status, { igdbId, expectedRevision: revision, expectedRootId: id });
   return { call, draft, edit, headers, preview };
+}
+
+async function checkOfflineReport(page, batch) {
+  const file = '/review/igdb-sample.json';
+  expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ ...batch, fixture: true });
+  await page.goto('about:blank');
+  const requests = [];
+  page.on('request', request => { if (/^https?:/.test(request.url())) requests.push(request.url()); });
+  await page.setContent(await readFile('/review/artwork-preview.html', 'utf8'));
+  await page.setInputFiles('#files', file);
+  await expect(page.locator('#summary')).toContainText(/20 selected of 20.*artwork 5.*screenshot 5.*cover 5.*No usable art 5/);
+  await expect(page.locator('#load')).toBeHidden();
+  await expect(page.locator('.shape')).toHaveCount(5);
+  const download = page.getByRole('button', { name: 'Download proposed changes' });
+  const report = async () => {
+    const ready = page.waitForEvent('download');
+    await download.click();
+    const saved = await ready;
+    expect(saved.suggestedFilename()).toBe('nerdhub-artwork-review.json');
+    return JSON.parse(await readFile(await saved.path(), 'utf8'));
+  };
+  const all = await report();
+  expect(all).toMatchObject({ reviewOnly: true, selected: 20 });
+  expect(all.changes.map(item => item.igdbId)).toEqual(batch.items.filter(row => row.status === 'replace').map(row => row.igdbId));
+  expect(all.changes.filter(item => item.previousImageId)).toHaveLength(5);
+  expect(all.changes.every(item => item.fixture)).toBe(true);
+  expect(JSON.stringify(all)).not.toContain('https://');
+  await page.getByRole('button', { name: 'Clear sample' }).click();
+  await expect(download).toBeDisabled();
+  await page.getByLabel('Include Art sample 01').check();
+  expect(await report()).toMatchObject({ selected: 1, changes: [{ previousImageId: 'co970000', proposedImageId: 'ar970000' }] });
+  expect(requests).toEqual([]);
 }
 
 test('a linked 20-title dry run ranks landscapes, protects uploads and Steam, and has no side effects', async ({ page }) => {
@@ -92,6 +124,7 @@ test('a linked 20-title dry run ranks landscapes, protects uploads and Steam, an
     return [image.naturalWidth, image.naturalHeight];
   })), images);
   expect(measured).toEqual([[460, 215], [920, 430], [1200, 600], [1280, 720], [249, 374]]);
+  await checkOfflineReport(page, batch);
 });
 
 test('a preview binds the edition and revision, keeps overrides through a relink, and restores each slot independently', async ({ page }) => {
