@@ -42,6 +42,7 @@ Compose with `--env-file`.
 | `STEAM_STORE_COUNTRY`, `STEAM_STORE_CURRENCY` | Steam Store region and currency. Default to `us` and `USD`. |
 | `ITAD_API_KEY` | Optional IsThereAnyDeal API key for US PC offers during price updates. |
 | `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET` | Twitch application credentials for IGDB matching. Leave both blank to hide IGDB matching actions while keeping the unlinked-games queue. |
+| `STEAMGRIDDB_API_KEY` | Optional server-only key for **Edit Game → Artwork → Find Artwork on SteamGridDB**. Set it in the deployment's private `.env` and recreate the app. A blank key hides searches. Previously saved images and manual uploads stay available. |
 | `IMGPROXY_URL` | Browser image proxy URL. Defaults to the app's built-in `/images` route. Set it to an empty string for direct image URLs. |
 | `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | Set all three to enable browser sign-in. Blank enables open access for trusted networks. |
 | `OIDC_ADMIN_SUBJECT` | OIDC subject allowed to administer NerdHub. Optional. |

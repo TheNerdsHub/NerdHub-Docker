@@ -157,7 +157,7 @@ if [[ -e .env || -L .env ]]; then
     fi
     [[ -z $public_url ]] || replace_value NERDHUB_PUBLIC_URL "$public_url"
     if confirm 'Update any API keys or Discord token?'; then
-        for key in DISCORD_BOT_TOKEN BACKEND_STEAM_API_KEY ITAD_API_KEY IGDB_CLIENT_ID IGDB_CLIENT_SECRET; do
+        for key in DISCORD_BOT_TOKEN BACKEND_STEAM_API_KEY ITAD_API_KEY IGDB_CLIENT_ID IGDB_CLIENT_SECRET STEAMGRIDDB_API_KEY; do
             ask input "New $key (optional): " no yes
             [[ -z $input ]] || replace_value "$key" "$input"
         done
@@ -226,7 +226,7 @@ ask public_url 'NerdHub browser URL for Discord games, brackets and health check
     write_env IMGPROXY_URL /images
     write_env STEAM_STORE_COUNTRY us
     write_env STEAM_STORE_CURRENCY USD
-    for key in ITAD_API_KEY IGDB_CLIENT_ID IGDB_CLIENT_SECRET COMMUNITY_CALENDAR_URL COMMUNITY_FILE_SHARE_URL COMMUNITY_KNOWLEDGE_BASE_URL COMMUNITY_BRACKET_MAKER_URL; do
+    for key in ITAD_API_KEY IGDB_CLIENT_ID IGDB_CLIENT_SECRET STEAMGRIDDB_API_KEY COMMUNITY_CALENDAR_URL COMMUNITY_FILE_SHARE_URL COMMUNITY_KNOWLEDGE_BASE_URL COMMUNITY_BRACKET_MAKER_URL; do
         write_env "$key" ""
     done
     write_env MONGO_IMAGE "$mongo_image"

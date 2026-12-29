@@ -16,6 +16,7 @@ services:
       Itad__ApiKey: ${ITAD_API_KEY:-}
       Igdb__ClientId: ${IGDB_CLIENT_ID:-}
       Igdb__ClientSecret: ${IGDB_CLIENT_SECRET:-}
+      SteamGridDb__ApiKey: ${STEAMGRIDDB_API_KEY:-}
       ImageProxy__Url: ${IMGPROXY_URL-/images}
       Auth__Authority: ${OIDC_AUTHORITY:-}
       Auth__ClientId: ${OIDC_CLIENT_ID:-}

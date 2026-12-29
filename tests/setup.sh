@@ -24,6 +24,13 @@ grep -q '^MONGO_IMAGE="mongo:8.0.40@sha256:' .env
 docker compose --env-file .env -f docker-compose.yml -f compose.local.yml config --images >images
 grep -Fxq 'nerdhub-app:local' images
 grep -Fxq 'nerdhub-discord:local' images
+grep -Fxq 'STEAMGRIDDB_API_KEY=""' .env
+printf '\n\n\ny\n\n\n\n\n\nplaceholder-grid-key\ny\n' | ./setup.sh >>output 2>&1
+grep -Fxq 'STEAMGRIDDB_API_KEY="placeholder-grid-key"' .env
+docker compose --env-file .env config > rendered
+test "$(grep -Fc 'placeholder-grid-key' rendered)" = 1
+grep -Fq 'SteamGridDb__ApiKey: placeholder-grid-key' rendered
+mv .env.previous .env
 sed -i -e 's|^MONGO_IMAGE=.*|MONGO_IMAGE=mongo:8.0-custom|' -e 's|^IMGPROXY_URL=.*|IMGPROXY_URL=|' \
     -e 's|^ITAD_API_KEY=.*|ITAD_API_KEY="placeholder-$$-key#=!"|' -e 's|^IGDB_CLIENT_ID=.*|IGDB_CLIENT_ID=placeholder-id|' \
     -e 's|^STEAM_STORE_COUNTRY=.*|STEAM_STORE_COUNTRY=ca|' -e 's|^STEAM_STORE_CURRENCY=.*|STEAM_STORE_CURRENCY=CAD|' \
