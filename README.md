@@ -135,6 +135,12 @@ The app defaults to `http://127.0.0.1:9004`. The app container uses secure login
 5. Configure `NERDHUB_PUBLIC_URL` for the intended community. For existing OIDC installations, keep the original provider, administrator subject and proxy settings. The callback is `https://your-nerdhub-host/signin-oidc`. Forward the public Host and HTTPS scheme from the configured trusted proxy.
 6. Run `docker compose config --quiet`, `docker compose pull app discord` and `docker compose up -d --wait --pull never`. Re-register the bot commands in the original scope when command definitions change. Verify the catalog, sign-in if enabled, the quote archive, game lookups and a private health check. Keep the data and key volumes when replacing containers.
 
+### Profile links and rollback
+
+With OIDC enabled, members can request verification for Steam and Discord. Review these requests in **Admin → Accounts → Review Profile Links**. Sign-in claims supply suggestions only. Display handles stay private until a member shares a platform with everyone signed in to the installation. See [account verification and recovery](https://github.com/TheNerdsHub/NerdHub-Backend/blob/main/docs/account-linking.md).
+
+Before reverting to a version without sharing, follow the recovery guide, pause writers and verify backups. [Profile rollback](maintenance/profile-rollback.js) defaults to a read-only count and can remove visibility flags while retaining handles, ownership records and audit history. The [restore drill](tests/e2e/README.md) checks this procedure.
+
 ### Quote archive and optional settings maintenance
 
 The main library shows active quotes across the installation, including older quotes without a server ID. Discord commands search only active quotes in the invoking server. Archived quotes stay out of search, random results and Quote of the Day. The separate **Archived Quotes** view and speaker merges follow the admin policy. Without OIDC, every browser has admin access.
