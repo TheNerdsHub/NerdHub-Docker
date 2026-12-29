@@ -69,6 +69,14 @@ if [[ "${1:-}" == --igdb ]]; then
   "${run_tests[@]}" tests npm test -- igdb.spec.mjs "$@"
   exit 0
 fi
+verify_quote_storage() {
+  "${run_tests[@]}" -T tests node --input-type=module < "$suite_dir/fixtures/quote-storage.mjs"
+  "${compose[@]}" exec -T mongo mongosh --quiet --file /dev/stdin < "$suite_dir/fixtures/quote-storage.js"
+}
+if [[ "$#" == 1 && "$1" == --quote-storage ]]; then
+  verify_quote_storage
+  exit 0
+fi
 if [[ "$#" == 1 && "$1" == --price-benchmark ]]; then
   cat "$suite_dir/fixtures/catalog.js" "$suite_dir/fixtures/prices.js" | "${compose[@]}" exec -T mongo mongosh --quiet --file /dev/stdin
   for stage in before after; do
@@ -97,6 +105,7 @@ fi
 "${run_tests[@]}" tests npm test -- "$@"
 
 if (( $# == 0 )); then
+  verify_quote_storage
   "${compose[@]}" stop mongo
   if "${compose[@]}" exec -T app dotnet NerdHub-Backend.dll --readiness-probe; then
     echo 'Container reported ready during the database outage.' >&2
