@@ -482,6 +482,11 @@ for (const width of [375, 1280]) {
     await page.setViewportSize({ width, height: 667 });
     await signIn(page, 'member');
     const queries = [];
+    let held;
+    await page.route('**/api/wishlist-deals/alerts', async route => {
+      await held;
+      await route.continue();
+    });
     await page.route('**/api/wishlist-deals?*', route => {
       const query = Object.fromEntries(new URL(route.request().url()).searchParams);
       queries.push(query);
@@ -504,10 +509,22 @@ for (const width of [375, 1280]) {
     await search.fill('Fixture');
     await page.getByRole('button', { name: 'Next' }).click();
     const link = page.getByRole('link', { name: 'Fixture Alpha' });
+    const target = page.getByRole('article').filter({ hasText: 'Fixture Alpha' })
+      .getByRole('button', { name: /^(Set Target Price|Edit Target)/ });
+    await expect(target).toBeVisible();
     const y = await center(link);
     expect(y).toBeGreaterThan(0);
     await link.click();
-    await page.getByRole('link', { name: 'Back to Wishlists' }).click();
+    let release;
+    held = new Promise(resolve => { release = resolve; });
+    try {
+      await page.getByRole('link', { name: 'Back to Wishlists' }).click();
+      await expect(link).toBeVisible();
+      await expect(target).toHaveCount(0);
+      // Allow the shorter cards to paint before the target buttons arrive.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    } finally { release(); }
+    await expect(target).toBeVisible();
     await expectReturn(page, link, y);
     await expect(page.getByText('Page 2 of 2')).toBeVisible();
     await expect(store).toHaveValue('Steam');
