@@ -51,7 +51,7 @@ test('system theme changes stop after an explicit choice', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Use System' })).toHaveCount(0);
 });
 
-for (const path of ['/game-night', '/admin?section=games', '/brackets', '/games?q=Alpha#results', '/quotes?q=Seed+quote']) {
+for (const path of ['/game-night', '/admin?section=games', '/brackets', '/games?q=Alpha#results', '/games/200#achievements', '/quotes?q=Seed+quote']) {
   test('OIDC returns to ' + path, async ({ page }) => {
     await page.goto(path);
     const button = page.locator(path.startsWith('/game') && path !== '/game-night' ? 'header' : 'main')
@@ -60,6 +60,36 @@ for (const path of ['/game-night', '/admin?section=games', '/brackets', '/games?
     await page.getByRole('button', { name: 'Sign in as member' }).click();
     await expect(page).toHaveURL(app + path);
     if (path.startsWith('/admin')) await expect(page.getByRole('heading', { name: /Administrator Access Required|Access Denied/ })).toBeVisible();
+  });
+}
+
+test('a member opening a shared bracket returns to its board after signing in', async ({ page, browser }) => {
+  const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+  const created = await page.request.post('/api/brackets', {
+    headers, data: { size: 2, name: 'Shared playoff', teams: ['Left', 'Right'], rounds: ['Final'] },
+  });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  const path = '/brackets/' + id + '#content';
+  const visitor = await browser.newPage({ ignoreHTTPSErrors: true });
+  try {
+    await restrictNetwork(visitor.context());
+    await visitor.goto(app + path);
+    await visitor.locator('main').getByRole('button', { name: 'Sign In', exact: true }).click();
+    await visitor.getByRole('button', { name: 'Sign in as member' }).click();
+    await expect(visitor).toHaveURL(app + path);
+    await expect(visitor.getByRole('heading', { name: 'Shared playoff' })).toBeVisible();
+  } finally {
+    await visitor.close();
+    await expect(await page.request.delete('/api/brackets/' + id, { headers })).toBeOK();
+  }
+});
+
+for (const path of ['/games/0', '/brackets/not-an-id']) {
+  test('invalid sign-in destination returns home for ' + path, async ({ page }) => {
+    await page.goto('/api/session/login?returnUrl=' + encodeURIComponent(path));
+    await page.getByRole('button', { name: 'Sign in as member' }).click();
+    await expect(page).toHaveURL(app + '/');
   });
 }
 
