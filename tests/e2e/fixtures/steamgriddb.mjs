@@ -23,6 +23,7 @@ export function serveSteamGridDB(request, response, url, json, png) {
   const term = '/api/v2/search/autocomplete/';
   if (url.pathname.startsWith(term)) {
     const title = decodeURIComponent(url.pathname.slice(term.length));
+    if (title === 'Missing') return json(response, { success: false }, 404);
     if (title === 'Limit') return json(response, { error: 'fixture-grid-key' }, 429);
     if (title === 'Offline') return json(response, { error: 'fixture-grid-key' }, 503);
     return data(title === 'Art sample 18' ? [
@@ -30,9 +31,16 @@ export function serveSteamGridDB(request, response, url, json, png) {
       { id: 840, name: 'Art sample 18 (Classic)', verified: false },
     ] : []);
   }
-  if (url.pathname === '/api/v2/grids/game/840') return data([]);
-  if (!['/api/v2/grids/game/839', '/api/v2/grids/steam/761006'].includes(url.pathname)) return json(response, {}, 404);
   const p = url.searchParams;
+  if (url.pathname === '/api/v2/grids/game/840') {
+    if (p.get('dimensions') !== '660x930,600x900,342x482') return json(response, { success: false }, 404);
+    if (!p.has('page') || p.get('limit') !== '50') return json(response, {}, 400);
+    const page = Number(p.get('page'));
+    const pages = [[{ ...image(8, 'Filtered'), tags: ['humor'] }], [image(2, 'First artist')],
+      [{ ...image(2, 'Second artist'), id: 7 }]];
+    return json(response, { success: true, data: pages[page] ?? [], page, total: pages.length, limit: 1 });
+  }
+  if (!['/api/v2/grids/game/839', '/api/v2/grids/steam/761006'].includes(url.pathname)) return json(response, {}, 404);
   if (p.get('types') !== 'static' || !['nsfw', 'humor', 'epilepsy'].every(key => p.get(key) === 'false') ||
       p.get('mimes') !== 'image/jpeg,image/png,image/webp') return json(response, {}, 400);
   if (p.get('dimensions') === '660x930,600x900,342x482') return data([image(2, 'Blue Moon')]);

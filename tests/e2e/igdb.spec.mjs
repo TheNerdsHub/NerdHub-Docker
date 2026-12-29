@@ -407,7 +407,9 @@ test('SteamGridDB previews require review, reject redirects and bind to this edi
   expect(original.steamGridDbEnabled).toBe(true);
   await call(path + '?slot=other', 400);
   await call(path + '?slot=header&matchToken=unknown', 400);
-  const rows = await call(path + '?slot=header');
+  await call(path + '?slot=header&page=-1', 400);
+  const { items: rows, hasMore } = await call(path + '?slot=header');
+  expect(hasMore).toBe(false);
   expect(rows.map(row => row.author)).toEqual(['Purple Sun', 'Wrong dimensions', 'Redirect']);
   expect(JSON.stringify(rows)).not.toMatch(/https:|fixture-grid-key/);
   const keys = rows.map(row => row.previewToken);
@@ -460,6 +462,9 @@ test('an admin chooses the matching title and previews credited SteamGridDB art 
     await expect(panel).not.toContainText('fixture-grid-key');
     await expect(panel.getByLabel('Upload Header')).toBeEnabled();
   }
+  await search.fill('Missing');
+  await search.press('Enter');
+  await expect(panel).toContainText('No matching games');
   await search.fill('Art sample 18');
   await panel.getByRole('button', { name: 'Search SteamGridDB' }).click();
   const headers = panel.getByRole('button', { name: 'Find Headers' });
@@ -467,8 +472,26 @@ test('an admin chooses the matching title and previews credited SteamGridDB art 
   await expect(panel.getByText('Use as Header')).toHaveCount(0);
   await headers.last().click();
   await expect(panel).toContainText('No usable artwork');
+  await panel.getByRole('button', { name: 'Find Portraits' }).last().click();
+  await expect(panel).toContainText('More results are available');
+  await expect(panel).not.toContainText('Filtered');
+  const more = panel.getByRole('button', { name: 'Show More Artwork' });
+  await more.click();
+  await expect(panel.getByRole('link', { name: 'First artist' })).toBeVisible();
+  await page.route(/steamgriddb\?.*page=2/, route => route.fulfill({ status: 503 }), { times: 1 });
+  await more.click();
+  await expect(panel.getByRole('alert')).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'First artist' })).toBeVisible();
+  await more.click();
+  await expect(panel.getByRole('link', { name: 'Second artist' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Use as Portrait' })).toHaveCount(2);
+  await expect(more).toHaveCount(0);
   await headers.first().click();
   await expect(panel.getByText(/Preview unavailable/)).toHaveCount(2);
+  const retry = panel.getByRole('button', { name: 'Retry Preview' }).first();
+  const retried = page.waitForResponse(r => r.url().includes('steamgriddb/preview?') && r.status() === 422);
+  await retry.click();
+  await retried;
   await expect(panel.getByRole('button', { name: 'Use as Header' }).first()).toBeEnabled();
   await expect(panel.getByRole('button', { name: 'Use as Header' }).last()).toBeDisabled();
   await panel.getByRole('button', { name: 'Use as Header' }).first().click();
@@ -491,6 +514,16 @@ test('an admin chooses the matching title and previews credited SteamGridDB art 
     id, headerImage: saved.edition.headerImage, portraitImage: saved.edition.portraitImage,
     headerCredit: saved.edition.headerCredit, portraitCredit: saved.edition.portraitCredit,
   });
+  const { default: getGame } = await import('/bot/dist/commands/games/getGame.js');
+  let reply;
+  await getGame.execute({
+    options: { getInteger: () => null, getString: () => saved.edition.name },
+    deferReply: async () => {}, editReply: async value => { reply = value; },
+  });
+  const embed = reply.embeds[0].toJSON();
+  expect(embed.image.url).toBe('https://hub.example.org/community' + saved.edition.headerImage);
+  expect(embed.footer.text).toContain('Art by Purple Sun on SteamGridDB');
+  expect(embed.footer.text).not.toContain('Blue Moon');
   await page.context().clearCookies();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Edit Game', exact: true })).toHaveCount(0);
