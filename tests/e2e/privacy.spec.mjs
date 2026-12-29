@@ -15,18 +15,47 @@ for (const width of [375, 1280]) {
     for (const path of ['/games', '/games?owner=' + firstSteamId + '&owners=' + firstSteamId]) {
       await page.goto(path);
       await expect(page.locator('.card-owners').first()).toContainText('2 Owners');
+      await expect(page).toHaveURL(app + '/games');
       await expect(page.locator('.card-owners summary')).toHaveCount(0);
       await expect(page.getByText('All Owners', { exact: true })).toHaveCount(0);
       await expect(page.locator('main')).not.toContainText(firstSteamId);
     }
-    await page.goto('/games/200');
+    const publicFilters = '/games?q=Fixture+Alpha&multiOwner=true';
+    await page.goto(publicFilters + '&owner=' + firstSteamId + '&owners=' + firstSteamId);
+    await expect(page).toHaveURL(app + publicFilters);
+    await page.locator('main a[href="/games/200"]').click();
     await expect(page.locator('.detail-hero')).toContainText('2 Owners');
+    await expect(page.getByRole('link', { name: /Back to Catalog/ })).toHaveAttribute('href', publicFilters);
     await expect(page.locator('.playtime-player, a[href*="owner="], a[href="/game-night"]')).toHaveCount(0);
     await page.goto('/game-night');
     await expect(page.getByRole('heading', { name: 'Sign In to Continue' })).toBeVisible();
     expect(requests.filter(url => /\/api\/(catalog\/owners|catalog\?.*owners=|party\/|.*achievement-progress)/i.test(url))).toEqual([]);
   });
 }
+
+test('cross-tab sign-out clears private filters even when the session check is offline', async ({ page, context }) => {
+  await signIn(page, 'member');
+  const publicFilters = '/games?q=Fixture+Alpha&multiOwner=true';
+  const privateFilters = publicFilters + '&owners=' + firstSteamId;
+  await page.goto(privateFilters);
+  await expect(page.locator('.card-owners summary')).toContainText('2 Owners');
+  await expect(page).toHaveURL(app + privateFilters);
+  await page.evaluate(id => {
+    localStorage.setItem('nerdhub-catalog', JSON.stringify({ owners: [id], owner: id, multiOwner: true }));
+    localStorage.setItem('gamesPage_owners', JSON.stringify([id]));
+  }, firstSteamId);
+  const profile = await context.newPage();
+  await profile.goto('/profile');
+  await page.route('**/api/session', route => route.fulfill({ status: 503, json: { message: 'Unavailable' } }));
+  await profile.getByRole('button', { name: 'Sign Out', exact: true }).click();
+  await expect(profile).toHaveURL(app + '/');
+  await expect(page).toHaveURL(app + publicFilters);
+  await expect(page.locator('.card-owners')).toContainText('2 Owners');
+  await expect(page.locator('.card-owners summary')).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText(firstSteamId);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('nerdhub-catalog')))).toEqual({ multiOwner: true });
+  expect(await page.evaluate(() => localStorage.getItem('gamesPage_owners'))).toBeNull();
+});
 
 test('losing the cookie clears player data on focus and Back', async ({ page, context }) => {
   await signIn(page, 'member');
