@@ -485,6 +485,12 @@ test('an admin chooses the matching title and previews credited SteamGridDB art 
   expect(saved.edition.igdbId).toBe(original.edition.igdbId);
   expect(saved.edition.headerCredit).toMatchObject({ source: 'SteamGridDB', imageId: '1', author: 'Purple Sun' });
   expect(saved.edition.portraitCredit).toMatchObject({ source: 'SteamGridDB', imageId: '2', author: 'Blue Moon' });
+  const lookup = await page.request.get('/api/game-lookup', { params: { name: saved.edition.name } });
+  await expect(lookup).toBeOK();
+  expect((await lookup.json()).game).toMatchObject({
+    id, headerImage: saved.edition.headerImage, portraitImage: saved.edition.portraitImage,
+    headerCredit: saved.edition.headerCredit, portraitCredit: saved.edition.portraitCredit,
+  });
   await page.context().clearCookies();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Edit Game', exact: true })).toHaveCount(0);
