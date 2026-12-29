@@ -104,6 +104,14 @@ test('a linked 20-title dry run ranks landscapes, protects uploads and Steam, an
   await call(artwork + '?after=bad', 400);
   await call(artwork + '?after=' + batch.next + '&id=' + rows[0].id, 400);
   expect((await call(artwork + '?id=' + rows[0].id)).items).toEqual([rows[0]]);
+  const chosen = ids => artwork + '?' + new URLSearchParams(ids.map(id => ['id', id]));
+  const sample = await call(chosen([rows[17].id, rows[0].id, rows[10].id]));
+  expect(sample.items).toEqual([rows[0], rows[10], rows[17]]);
+  expect(sample.next).toBeFalsy();
+  expect((await call(chosen(rows.map(row => row.id)))).items).toEqual(rows);
+  await call(chosen([rows[0].id, rows[0].id.toUpperCase()]), 400);
+  await call(chosen([rows[0].id, editionId(99)]), 409);
+  await call(chosen([...rows.map(row => row.id), editionId(20)]), 400);
   expect(await call(artwork)).toEqual(batch);
   expect(await draft(rows[0].id)).toEqual(before);
   const observations = await call(identity + '/observations');
