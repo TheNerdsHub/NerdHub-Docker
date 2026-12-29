@@ -596,6 +596,7 @@ test('Kanban requests a batch once when both scroll triggers meet', async ({ pag
   await page.goto('/quotes?view=kanban');
   const board = page.getByRole('region', { name: 'Quote Columns' });
   await expect(board.locator('article')).toHaveCount(48);
+  await expect(board.getByRole('group', { name: 'Long' })).toHaveAttribute('tabindex', '0');
   // The last column's only loaded card and the right edge become visible together.
   await board.evaluate(element => { element.scrollLeft = element.scrollWidth; });
   await expect(board.locator('article')).toHaveCount(96);
