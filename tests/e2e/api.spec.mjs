@@ -1602,6 +1602,13 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('admin', 'POST', '/api/Games/by-id/{id}/party-play', 400, {
       path: { id: game.id }, body: { partyPlay: { minPlayers: 9, maxPlayers: 4, singleCopy: false } },
     });
+    const editionPath = { id: game.id };
+    const editor = '/api/Games/by-id/{id}/editor';
+    await call('anon', 'GET', editor, 401, { path: editionPath });
+    await call('member', 'GET', editor, 403, { path: editionPath });
+    expect(await get('admin', editor, { path: editionPath })).toMatchObject({
+      rootId: game.id, edition: { id: game.id }, manualFields: expect.any(Array), defaults: expect.any(Object),
+    });
     const metadata = '/api/Games/metadata';
     await call('member', 'GET', metadata + '/unlinked', 403);
     expect(await get('admin', metadata + '/unlinked')).toMatchObject({ items: expect.any(Array), igdbEnabled: false });
