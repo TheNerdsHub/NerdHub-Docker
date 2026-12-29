@@ -13,7 +13,7 @@
       verified.push(table);
     }
   }
-  for (const name of ['games', 'gameMerges', 'quotes', 'speaker-aliases', 'brackets', 'bracketPicks', 'scheduledTasks',
+  for (const name of ['games', 'gameMerges', 'quotes', 'dailyRotations', 'speaker-aliases', 'brackets', 'bracketPicks', 'scheduledTasks',
       'memberProfiles', 'priceWatches', 'libraryReviews', 'updateJobs', 'partySuggestions']) {
     assert(verified.includes(name), 'Missing fixture ' + name);
   }

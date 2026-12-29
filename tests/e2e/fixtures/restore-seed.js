@@ -17,6 +17,10 @@
   catalog.updateJobs.insertOne({ _id: 'completed', phase: 'Completed', attemptId: 'sample' });
   catalog.partySuggestions.insertOne({ _id: 'review', gameId: target, summary: 'Two-player mod' });
   archive.quotes.updateOne({ quoteText: 'Seed quote 00' }, { $set: { archived: true } });
+  const daily = archive.quotes.findOne({ quoteText: 'Seed quote 01' })._id.toString();
+  archive.dailyRotations.insertOne({
+    _id: 'website', day: new Date('2026-12-29T00:00:00Z'), current: daily, served: [daily], revision: NumberLong('1'),
+  });
   archive.getCollection('speaker-aliases').insertOne({
     _id: 'speakers', revision: NumberLong('1'), rules: [{ source: 'Ally', target: 'Alice' }],
   });

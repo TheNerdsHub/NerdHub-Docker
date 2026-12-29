@@ -820,6 +820,55 @@ test.describe('Every registered HTTP endpoint', () => {
     expect(await get('admin', '/api/Games/get-all-usernames')).toEqual(mappings);
   });
 
+  test('two app instances agree on concurrent daily picks, replacements and independent guilds', async () => {
+    const guildId = '200000000000000088';
+    const other = '200000000000000087';
+    const path = '/api/Quotes/daily';
+    const ids = new Set();
+    async function capture(scope, index) {
+      const quote = await post('bot', '/api/Quotes', {
+        guildId: scope, messageId: String(9000 + index), quoteText: 'Rotation fixture ' + index,
+        submitter: 'Fixture', quotedPersons: ['Morgan'],
+      }, 201);
+      ids.add(quote.id);
+      return quote.id;
+    }
+    async function concurrentPick() {
+      // "production" is the disposable second app sharing the fixture MongoDB.
+      const roles = ['bot', 'member', 'production', 'admin', 'production', 'bot', 'member', 'production'];
+      const picks = await Promise.all(roles.map(role => get(role, path, { params: { guildId } })));
+      expect(new Set(picks.map(q => q.id)).size).toBe(1);
+      expect(picks.every(q => q.guildId === guildId)).toBe(true);
+      return picks[0].id;
+    }
+    const remove = async id => {
+      await call('admin', 'DELETE', '/api/Quotes/{id}', 204, { path: { id } });
+      ids.delete(id);
+    };
+    const archive = (id, archived) => call('admin', 'PUT', '/api/Quotes/archive', 200,
+      { body: { ids: [id], archived } });
+    try {
+      await call('bot', 'GET', path, 404, { params: { guildId } });
+      const separate = await capture(other, 0);
+      const original = [await capture(guildId, 1), await capture(guildId, 2)];
+      const first = await concurrentPick();
+      expect(original).toContain(first);
+      const newcomer = await capture(guildId, 3);
+      expect(await concurrentPick()).toBe(first);
+      await archive(first, true);
+      const second = await concurrentPick();
+      expect(second).not.toBe(first);
+      await archive(first, false);
+      expect(await concurrentPick()).toBe(second);
+      await remove(second);
+      const third = await concurrentPick();
+      expect([first, second, third].sort()).toEqual([...original, newcomer].sort());
+      expect((await get('bot', path, { params: { guildId: other } })).id).toBe(separate);
+    } finally {
+      for (const id of ids) await remove(id);
+    }
+  });
+
   test('only admins can archive and restore, and a hidden daily pick is replaced immediately', async () => {
     const guildId = '200000000000000089';
     const first = {
