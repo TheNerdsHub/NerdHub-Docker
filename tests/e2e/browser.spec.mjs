@@ -35,7 +35,8 @@ test('browse, scroll, search, and return to the same library results', async ({ 
   await expect(page.locator('main a[href^="/games/"]')).toHaveCount(1);
   await game.click();
   await expect(page.getByRole('heading', { level: 1, name: 'Fixture Alpha' })).toBeVisible();
-  await expect(page.getByText('Playtime Statistics')).toBeVisible();
+  await expect(page.getByText('Playtime Statistics')).toHaveCount(0);
+  await expect(page.locator('.detail-hero')).toContainText('2 Owners');
   await page.goBack();
   await expect(search).toHaveValue('Fixture Alpha');
   await expect(game).toBeVisible();
@@ -178,7 +179,8 @@ test('real member sign-in unlocks quotes and profile and keeps the admin route r
   await page.getByRole('button', { name: 'Sign In', exact: true }).last().click();
   await expect(page.getByRole('heading', { name: 'Fixture sign-in' })).toBeVisible();
   await page.getByRole('button', { name: 'Sign in as member' }).click();
-  await expect(page).toHaveURL(`${app}/`);
+  await expect(page).toHaveURL(`${app}/quotes`);
+  await expect(page.getByRole('tab', { name: 'Grid' })).toBeVisible();
 
   await page.goto('/profile');
   await expect(page.getByRole('heading', { name: 'My Profile' })).toBeVisible();
