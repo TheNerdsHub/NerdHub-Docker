@@ -123,6 +123,13 @@ for (const width of [375, 1280]) {
     await expect(section).toContainText('$12.99 · Last known');
     await expect(section).toContainText('Observed');
     await expect(section).toContainText('Expired');
+    const times = section.locator('.listing').filter({ hasText: 'Expired' }).locator('time');
+    await expect(times).toHaveText([/^Observed /, /^Ended /]);
+    expect(await times.evaluateAll(nodes => nodes.every(node => {
+      const text = document.createRange();
+      text.selectNodeContents(node);
+      return text.getClientRects().length === 1;
+    }))).toBe(true);
     await expect(section).not.toContainText('$5.99');
     await expect(page.locator('.pricing')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
