@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { restrictNetwork } from './support.mjs';
+import { restrictNetwork, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 const detail = async (page, name) => {
@@ -36,6 +36,40 @@ test('a free Steam observation from a different region cannot hide a US offer', 
   await expect(rows.filter({ hasText: 'Steam' })).toContainText('Unavailable');
   await expect(rows.filter({ hasText: 'GOG' })).toContainText('$12.99');
   await expect(rows.filter({ hasText: 'Free' })).toHaveCount(0);
+});
+
+test('a PC edition retains explicit console and PC links through edits, historical offers and restore', async ({ page }) => {
+  const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+  await detail(page, 'Local fixture 50');
+  const path = '/api/Games/by-id/' + new URL(page.url()).pathname.split('/').at(-1);
+  const read = async () => (await page.request.get(path + '/editor')).json();
+  const initial = await read();
+  expect(initial.edition.storefronts.map(row => row.storeId)).toEqual(['microsoft', 'xbox']);
+  const edit = async data => {
+    const expectedRevision = (await read()).edition.editRevision;
+    await expect(await page.request.post(path + '/details', { headers, data: { expectedRevision, ...data } })).toBeOK();
+  };
+  const links = initial.edition.storefronts.map(({ name, url }) => ({ name, url }));
+  links.push({ name: 'Humble', url: 'https://www.humblebundle.com/store/corrected' },
+    { name: 'GMG', url: 'https://www.greenmangaming.com/games/corrected' });
+  await edit({ platformName: 'PC', storefronts: links });
+  try {
+    await page.reload();
+    const panel = page.locator('#storefronts');
+    const names = ['Microsoft Store', 'Xbox', 'Humble Bundle', 'Green Man Gaming'];
+    for (const [index, name] of names.entries()) {
+      await expect(panel.getByRole('link', { name, exact: true })).toHaveAttribute('href', links[index].url);
+    }
+    await expect(panel).toContainText('Last known');
+    await expect(panel).toContainText('Expired');
+    await expect(page.locator('.pricing')).toHaveCount(0);
+    const saved = await read();
+    expect(saved.edition.storefronts.map(row => row.name)).toEqual(names);
+    expect(saved.defaults.storefronts.map(row => row.productId)).toContain('console');
+  } finally {
+    await edit({ restoreFields: ['platformName', 'storefronts'] });
+  }
+  expect((await read()).edition.storefronts).toEqual(initial.edition.storefronts);
 });
 
 for (const width of [375, 1280]) {
