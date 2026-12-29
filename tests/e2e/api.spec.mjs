@@ -1908,7 +1908,14 @@ test.describe('Every registered HTTP endpoint', () => {
     await call('member', 'GET', editor, 403, { path: editionPath });
     expect(await get('admin', editor, { path: editionPath })).toMatchObject({
       rootId: game.id, edition: { id: game.id }, manualFields: expect.any(Array), defaults: expect.any(Object),
+      steamGridDbEnabled: false,
     });
+    const grid = '/api/Games/by-id/{id}/steamgriddb';
+    for (const suffix of ['', '/search', '/preview']) {
+      await call('anon', 'GET', grid + suffix, 401, { path: editionPath });
+      await call('member', 'GET', grid + suffix, 403, { path: editionPath });
+      await call('admin', 'GET', grid + suffix, suffix === '/preview' ? 404 : 503, { path: editionPath });
+    }
     const metadata = '/api/Games/metadata';
     await call('member', 'GET', metadata + '/unlinked', 403);
     expect(await get('admin', metadata + '/unlinked')).toMatchObject({ items: expect.any(Array), igdbEnabled: false });
