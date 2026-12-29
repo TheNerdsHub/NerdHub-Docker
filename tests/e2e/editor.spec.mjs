@@ -149,3 +149,107 @@ test('editing a merged sibling requires its current root, and undo keeps both ed
     await remove(endpoint(right.id));
   }
 });
+
+test('phone editor previews uploads and updates cards, both tabs and Discord without leaking admin defaults', async ({ page, context }) => {
+  const { create, read, remove } = await editor(page);
+  const { id } = await create({ Name: 'Winter Edition', Platform: 'Amiga' });
+  const other = await context.newPage();
+  await page.setViewportSize({ width: 375, height: 812 });
+  try {
+    const path = '/games/' + id;
+    await other.goto(path);
+    await expect(other.getByRole('heading', { name: 'Winter Edition' })).toBeVisible();
+    await page.goto(path);
+    const edit = page.getByRole('button', { name: 'Edit Game', exact: true });
+    await edit.click();
+    const form = page.getByRole('region', { name: 'Edit Game Details' });
+    await form.getByLabel('Game Title', { exact: true }).fill('Winter Edition Deluxe');
+    await form.getByLabel('Summary', { exact: true }).fill('Two compatible formats.');
+    await form.getByLabel('Library Source').fill('GOG');
+    await form.getByText('Descriptions, Credits & Tags', { exact: true }).click();
+    await form.getByLabel('Detailed Description').fill('Arctic overview');
+    await form.getByLabel('Developers').fill('Jess\nJo');
+    await form.getByLabel('Genres').fill('Mystery');
+    await form.getByLabel('Release Date', { exact: true }).fill('2026-12-29');
+    await form.getByLabel('Website', { exact: true }).fill('https://example.org/winter');
+    await form.getByText('Systems & Requirements', { exact: true }).click();
+    await form.getByRole('checkbox', { name: 'Linux' }).check();
+    await form.getByLabel('Linux Minimum').fill('2 GB');
+    await form.getByLabel('Linux Recommended').fill('8 GB');
+    await form.getByLabel('Controller Support').selectOption('full');
+    await form.getByLabel('Supported Languages').fill('English');
+    await form.getByText('Store Links', { exact: true }).click();
+    await form.getByRole('button', { name: 'Add Store Link' }).click();
+    await form.getByLabel('Store 1', { exact: true }).fill('GOG');
+    await form.getByLabel('Product Link 1').fill('https://www.gog.com/game/winter');
+    await form.getByText('Artwork', { exact: true }).click();
+    const header = form.getByLabel('Upload Header');
+    await header.setInputFiles({ ...coverPng, buffer: Buffer.from('invalid') });
+    await expect(form.getByRole('alert')).toContainText('could not be decoded');
+    await header.setInputFiles(coverPng);
+    await expect(form.getByAltText('Header preview')).toBeVisible();
+    await form.getByLabel('Upload Portrait').setInputFiles(coverPng);
+    await expect(form.getByAltText('Portrait preview')).toBeVisible();
+    await expect(form.getByText('2 × 2')).toHaveCount(2);
+    expect(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await form.screenshot({ path: '/artifacts/game-editor-375.png' });
+    await form.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(form).toHaveCount(0);
+    for (const tab of [page, other]) {
+      await tab.bringToFront();
+      await expect(tab.getByRole('heading', { name: 'Winter Edition Deluxe' })).toBeVisible();
+      await expect(tab.locator('.detail-hero img')).toHaveAttribute('src', /slot=header/);
+      await expect(tab.getByAltText('Winter Edition Deluxe cover')).toHaveAttribute('src', /slot=portrait/);
+      await expect(tab.getByRole('link', { name: 'GOG', exact: true })).toHaveAttribute('href', 'https://www.gog.com/game/winter');
+      await expect(tab.getByText('Jess, Jo')).toBeVisible();
+      await expect(tab.getByText('Arctic overview')).toBeVisible();
+      await expect(tab.locator('.requirements')).toContainText('8 GB');
+    }
+    const game = await read(endpoint(id));
+    expect(game).toMatchObject({ platforms: { linux: true }, releaseDate: { date: '2026-12-29' },
+      supportedLanguages: 'English', controllerSupport: 'full', publishers: null });
+    expect(game).not.toHaveProperty('manualFields');
+    await other.goto('/games?q=Winter%20Edition%20Deluxe');
+    const card = other.locator('main a[href="' + path + '"]');
+    await expect(card).toContainText('Two compatible formats.');
+    await expect(card.locator('img')).toHaveAttribute('src', /slot=header/);
+    const lookup = await page.request.get('/api/game-lookup?name=Winter%20Edition%20Deluxe',
+      { headers: { Authorization: 'Bearer ' + botToken } });
+    expect((await lookup.json()).game).toMatchObject({ name: game.name, headerImage: game.headerImage });
+    await page.bringToFront();
+    await edit.click();
+    await form.getByText('Artwork', { exact: true }).click();
+    await form.getByRole('button', { name: 'Remove Portrait' }).click();
+    await form.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(form).toHaveCount(0);
+    await expect(page.locator('.detail-hero img')).toHaveAttribute('src', game.headerImage);
+    await expect(page.getByAltText('Winter Edition Deluxe cover')).toHaveCount(0);
+  } finally {
+    await other.close();
+    await remove(endpoint(id));
+  }
+});
+
+test('a background edit leaves the open draft intact and a stale save can only be discarded', async ({ page, context }) => {
+  const { create, remove } = await editor(page);
+  const { id } = await create({ Name: 'Winter Classic', Platform: 'Amiga' });
+  const other = await context.newPage();
+  try {
+    for (const tab of [page, other]) {
+      await tab.goto('/games/' + id);
+      await tab.getByRole('button', { name: 'Edit Game', exact: true }).click();
+      await tab.getByLabel('Game Title', { exact: true }).fill(tab === page ? 'Losing Draft' : 'Winning Draft');
+    }
+    await other.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(other.getByRole('heading', { name: 'Winning Draft' })).toBeVisible();
+    await page.bringToFront();
+    await expect(page.getByLabel('Game Title', { exact: true })).toHaveValue('Losing Draft');
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(page.getByRole('alert')).toContainText('changed');
+    await page.getByRole('button', { name: 'Discard My Changes and Reload' }).click();
+    await expect(page.getByRole('heading', { name: 'Winning Draft' })).toBeVisible();
+  } finally {
+    await other.close();
+    await remove(endpoint(id));
+  }
+});
