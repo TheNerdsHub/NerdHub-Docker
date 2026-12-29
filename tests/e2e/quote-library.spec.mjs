@@ -81,6 +81,72 @@ for (const archived of [false, true]) {
   });
 }
 
+test('Collapse All includes unloaded groups, preserves selection and resets for a new filter', async ({ page }) => {
+  await signIn(page, 'admin');
+  const pages = [];
+  const items = Array.from({ length: 51 }, (_, i) => {
+    const label = ['North', 'South', 'East'][Math.floor(i / 24)];
+    return {
+      id: String(i + 1).padStart(24, '0'), quoteText: 'Visibility fixture ' + i,
+      quotedPersons: [label], group: { label, total: i < 48 ? 24 : 3 },
+      submitter: 'Tester', timestamp: '2024-02-01T00:00:00Z',
+    };
+  });
+  await page.route('**/api/Quotes/page?*', async route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.has('quote')) {
+      const item = items.find(entry => entry.id === params.get('quote'));
+      return route.fulfill({ json: { items: [{ ...item, group: null }], total: 1, hasMore: false } });
+    }
+    if (params.get('search') !== 'Visibility fixture') return route.continue();
+    const number = Number(params.get('page'));
+    pages.push(number);
+    return route.fulfill({ json: {
+      items: items.slice((number - 1) * 48, number * 48), total: 51, hasMore: number === 1,
+    } });
+  });
+  await page.route('**/api/Quotes/selection/visible?*', route => route.fulfill({ json: items.map(row => row.id) }));
+  await page.goto('/quotes?q=Visibility+fixture');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const panel = page.getByRole('tabpanel');
+  const selected = page.getByText('51 selected', { exact: true });
+  await button('Edit Quotes').click();
+  await expect(panel.getByRole('checkbox')).toHaveCount(48);
+  await button('Collapse All').press('Space');
+  await expect(button('Collapse All')).toBeFocused();
+  await expect(panel.getByRole('checkbox')).toHaveCount(0);
+  await button('Select All Visible').click();
+  await expect(selected).toBeVisible();
+  await expect(button('Load More')).toBeInViewport();
+  expect(pages).toEqual([1]);
+  await button('North').press('Enter');
+  await button('Load More').click();
+  await expect(button('East')).toHaveAttribute('aria-expanded', 'false');
+  await expect(button('South')).toHaveAttribute('aria-expanded', 'false');
+  await expect(panel.getByRole('checkbox', { checked: true })).toHaveCount(24);
+  await page.getByRole('tab', { name: 'Table' }).click();
+  await page.getByRole('group', { name: 'Sort Quotes' }).getByRole('button', { name: 'Person' }).click();
+  await expect(selected).toBeVisible();
+  await expect(button('North')).toHaveAttribute('aria-expanded', 'true');
+  await expect(button('South')).toHaveAttribute('aria-expanded', 'false');
+  await panel.getByRole('link', { name: 'Permalink' }).first().click();
+  await expect(button('Collapse All')).toHaveCount(0);
+  await page.goBack();
+  await expect(button('North')).toHaveAttribute('aria-expanded', 'true');
+  await expect(button('South')).toHaveAttribute('aria-expanded', 'false');
+  await page.getByRole('tab', { name: 'Kanban' }).click();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await button('Expand All').press('Enter');
+  await expect(button('Expand All')).toBeFocused();
+  await expect(button('South')).toHaveAttribute('aria-expanded', 'true');
+  await button('Collapse All').click();
+  await page.getByRole('searchbox').fill('Seed quote 00');
+  await expect(panel.locator('article')).toHaveCount(1);
+  await page.getByRole('searchbox').fill('No visibility results');
+  await expect(panel.getByText('No matching quotes.')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Quote Groups' })).toHaveCount(0);
+});
+
 test('active quotee filters refresh after the last quote is archived or restored', async ({ page }) => {
   const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
   const person = 'Archive Filter Fixture';
