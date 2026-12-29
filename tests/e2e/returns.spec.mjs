@@ -358,7 +358,11 @@ for (const width of [375, 1280]) {
     });
     await page.route('**/api/catalog/owners', async route => {
       const owners = await (await route.fetch()).json();
-      const extra = Array.from({ length: 10 }, (_, i) => ({ steamId: '7656119800000001' + i, username: 'Other player ' + i }));
+      // Exercise player search even in isolation. A full API run can already
+      // have registered some of these accounts, which must stay unique.
+      const ids = new Set(owners.map(owner => owner.steamId));
+      const extra = Array.from({ length: 10 }, (_, i) => ({ steamId: '7656119800000001' + i, username: 'Other player ' + i }))
+        .filter(owner => !ids.has(owner.steamId));
       await route.fulfill({ json: [...owners, ...extra] });
     });
     await page.goto('/game-night');
