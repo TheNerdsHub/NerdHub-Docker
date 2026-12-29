@@ -1,5 +1,4 @@
-// Run this after the ordinary browser tests. The runner checks these two
-// documents in Mongo itself before tearing down the disposable database.
+// Run after the browser tests. Check the raw documents in MongoDB before teardown.
 import { chromium, expect } from '@playwright/test';
 import { app, botToken, client, restrictNetwork, signIn } from './support.mjs';
 
@@ -47,6 +46,24 @@ try {
   expect({ ...duplicate, ingestedAt: Date.parse(duplicate.ingestedAt) }).toEqual({
     ...quote, ingestedAt: Date.parse(quote.ingestedAt), quotedPersons: ['Sam', 'Jo'], quoteText: 'Sam: "Ready?"\nJo: "Yes, Alex!"',
   });
+
+  const selection = '/api/Quotes/selection';
+  const ids = await (await page.request.get(selection + '/visible?guildId=200000000000000593')).json();
+  expect(ids).toHaveLength(3302);
+  const bulk = async (suffix, data, method = 'POST') => {
+    const response = await page.request.fetch(selection + '/speakers' + suffix, { headers, method, data });
+    await expect(response).toBeOK();
+    return response.json();
+  };
+  const selected = await bulk('', { ids, archived: false });
+  const planned = await bulk('/preview', {
+    selection: selected.selection, source: 'Me', target: 'Bailey', updateDialogue: true,
+  });
+  expect(planned).toMatchObject({ selected: 3302, changed: 3301, changedLines: 3301, pages: 331 });
+  const last = await bulk('/page', { token: planned.token, page: planned.pages });
+  expect(last.items).toHaveLength(1);
+  expect(last.items[0].after.quotedPersons).toEqual(['Bailey', 'Charlie']);
+  expect(await bulk('', { token: planned.token }, 'PATCH')).toEqual({ changed: 3301, conflicts: 0 });
   await context.close();
 } finally {
   await browser.close();

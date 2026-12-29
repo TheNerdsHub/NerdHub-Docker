@@ -28,4 +28,18 @@
   assert(!other.speakerHistory && !other.speakerRevision);
   assert(!archive.getCollection('speaker-aliases').findOne({ 'rules.source': 'Storage Alias' }));
   print('Verified stored speakers, dialogue, actor and history after alias undo and Discord reimport.');
+
+  const run = { guildId: '200000000000000593', submitter: 'Bulk logger', discordUserId: '100000000000000593' };
+  const originalText = 'Me: "Again?"\nCharlie: "Yes, Me!"';
+  assert.deepStrictEqual(archive.quotes.countDocuments({
+    ...run, quotedPersons: ['Bailey', 'Charlie'], quoteText: 'Bailey: "Again?"\nCharlie: "Yes, Me!"',
+    speakerRevision: 1, speakerHistory: { $size: 1 }, 'speakerHistory.0.actor': 'fixture-admin',
+    'speakerHistory.0.previousPersons': ['Me', 'Charlie'], 'speakerHistory.0.previousText': originalText,
+  }), 3301);
+  for (const untouched of [{ archived: true }, { quotedPersons: ['me', 'Charlie'] }]) {
+    assert.deepStrictEqual(archive.quotes.countDocuments({
+      ...run, ...untouched, quoteText: originalText, speakerHistory: { $exists: false }, speakerRevision: { $exists: false },
+    }), 1);
+  }
+  print('Verified 3,301 stored speaker replacements, preserved co-speakers and two untouched exceptions.');
 }

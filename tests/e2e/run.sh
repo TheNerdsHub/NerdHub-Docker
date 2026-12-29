@@ -111,6 +111,7 @@ if [[ "${1:-}" == --igdb ]]; then
   exit 0
 fi
 verify_quote_storage() {
+  "${compose[@]}" exec -T mongo mongosh --quiet --file /dev/stdin < "$suite_dir/fixtures/quote-bulk-seed.js"
   "${run_tests[@]}" -T tests node --input-type=module < "$suite_dir/fixtures/quote-storage.mjs"
   "${compose[@]}" exec -T mongo mongosh --quiet --file /dev/stdin < "$suite_dir/fixtures/quote-storage.js"
 }
