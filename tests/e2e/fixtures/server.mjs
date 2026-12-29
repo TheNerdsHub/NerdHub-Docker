@@ -240,6 +240,7 @@ function steamStore(response, url) {
     };
     if (filter) return [id, { success: true, data: priced ? { price_overview: price } : [] }];
     const data = {
+      ...(id === 780105 ? { type: 'game' } : {}),
       steam_appid: id, name: gameNames[id], header_image: 'https://app.nerdhub.test:8443/TheNerdsStill.png',
       short_description: 'Metadata from the Steam fixture.',
       is_free: id === 202, platforms: { windows: true, linux: id === 200 },
