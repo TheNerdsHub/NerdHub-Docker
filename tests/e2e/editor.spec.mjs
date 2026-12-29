@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { botToken, coverPng, firstSteamId, restrictNetwork, signIn } from './support.mjs';
+import { botToken, coverPng, firstSteamId, restrictNetwork, secondSteamId, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
@@ -93,6 +93,48 @@ test('Steam overrides survive refresh, invalid image replacements are atomic, an
     expect((await page.request.get(saved.edition.portraitImage)).status()).toBe(404);
   } finally {
     await remove(api + '/' + app);
+  }
+});
+
+test('source edits and restores preserve implicit copies and leave additional links removable', async ({ page }) => {
+  const { create, draft, write, remove } = await editor(page);
+  const game = { Name: 'Polar Freight', Platform: 'GOG' };
+  const { id, editRevision } = await create({ ...game, 'Owners[0].SteamId': firstSteamId, 'Owners[0].PlaytimeMinutes': '90' });
+  try {
+    await write(id, { expectedRevision: editRevision, librarySource: 'Xbox' });
+    expect((await draft(id)).edition).toMatchObject({
+      librarySource: 'Xbox', ownerPlatforms: { [firstSteamId]: ['GOG'] }, totalPlaytimeMinutes: 90,
+    });
+    // This addition records a link with a null platform, which currently inherits Xbox.
+    const added = await create({ ...game, ExistingGameId: id, 'Owners[0].SteamId': secondSteamId });
+    await write(id, { expectedRevision: added.editRevision, restoreFields: ['librarySource'] });
+    const restored = (await draft(id)).edition;
+    expect(restored.librarySource).toBeFalsy();
+    expect(restored.ownerPlatforms).toEqual({ [firstSteamId]: ['GOG'], [secondSteamId]: ['Xbox'] });
+
+    await write(id, { expectedRevision: restored.editRevision, platformName: 'PC',
+      ownerLinks: [{ steamId: firstSteamId, platform: 'Steam' }] });
+    const linked = (await draft(id)).edition;
+    expect(linked.ownerPlatforms).toEqual({ [firstSteamId]: ['GOG', 'Steam'], [secondSteamId]: ['Xbox'] });
+    await write(id, { expectedRevision: linked.editRevision, ownerLinks: [] });
+    expect((await draft(id)).edition).toMatchObject({ ownerPlatforms: restored.ownerPlatforms, totalPlaytimeMinutes: 90 });
+  } finally {
+    await remove(endpoint(id));
+  }
+});
+
+test('changing the displayed source preserves a legacy Steam copy', async ({ page }) => {
+  const { draft, read, write } = await editor(page);
+  const { id } = await read(api + '/201');
+  const original = (await draft(id)).edition;
+  expect(original.ownerPlatforms[firstSteamId]).toContain('Steam');
+  await write(id, { expectedRevision: original.editRevision, librarySource: 'GOG' });
+  try {
+    const changed = (await draft(id)).edition;
+    expect(changed.librarySource).toBe('GOG');
+    expect(changed.ownerPlatforms).toEqual(original.ownerPlatforms);
+  } finally {
+    await write(id, { expectedRevision: original.editRevision + 1, restoreFields: ['librarySource'] });
   }
 });
 
