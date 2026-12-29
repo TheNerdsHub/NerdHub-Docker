@@ -307,6 +307,13 @@ test('Select All Visible archives exactly 133 filtered submissions and restores 
     await expect(panel.getByText('No matching quotes.')).toBeVisible();
     await expect(button('Select All Visible')).toBeDisabled();
 
+    await page.goto('/quotes?archived=true&view=kanban&' + submitter);
+    const archivedColumn = page.locator('.kanban-cards').first();
+    await expect(archivedColumn.locator('article')).toHaveCount(48);
+    await archivedColumn.press('End');
+    await expect(archivedColumn.locator('article')).toHaveCount(96);
+    await expect(page.getByRole('navigation', { name: 'Results Pages' })).toHaveCount(0);
+
     await page.goto('/quotes?archived=true&view=table&page=3&' + submitter);
     await button('Edit Quotes').click();
     await expect(panel.getByRole('checkbox')).toHaveCount(38);
@@ -394,7 +401,7 @@ test('a long grid combines overlapping batches and drops a pending load after a 
   await expect(more).toHaveCount(0);
 });
 
-test('the quote grid appends to the same person, restores Back and retains Table and Kanban paging', async ({ page }) => {
+test('the quote grid appends to the same person, restores Back and retains Table paging', async ({ page }) => {
   await signIn(page, 'member');
   await page.goto('/quotes?q=Seed+quote');
   const cards = page.locator('.quote-grid article');
@@ -416,18 +423,160 @@ test('the quote grid appends to the same person, restores Back and retains Table
   await expect(cards).toHaveCount(52);
   await expect(last).toBeInViewport();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(position, -1);
-  for (const view of ['Table', 'Kanban']) {
-    await page.getByRole('tab', { name: view }).click();
-    await expect(page.getByText('Page 1 of 2')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Load More' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Next' }).click();
-    await expect(page.getByText('Page 2 of 2')).toBeVisible();
-    await page.getByRole('button', { name: 'First Page' }).click();
-  }
+  await page.getByRole('tab', { name: 'Table' }).click();
+  await expect(page.getByText('Page 1 of 2')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Load More' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByText('Page 2 of 2')).toBeVisible();
+  await page.getByRole('button', { name: 'First Page' }).click();
   await expect(page.getByRole('link', { name: 'Archived Quotes' })).toHaveCount(0);
   await page.goto('/quotes?archived=true');
   await expect(page.getByRole('heading', { name: 'Administrator Access Required' })).toBeVisible();
   await expect(cards).toHaveCount(0);
+});
+
+function boardCard(index, label, total) {
+  return {
+    id: String(index).padStart(24, '0'), quoteText: 'Board fixture ' + index, quotedPersons: [label],
+    group: { label, total }, submitter: 'Tester', timestamp: '2024-02-01T00:00:00Z',
+  };
+}
+
+test('Kanban loads at both edges, joins split columns and restores both scroll positions', async ({ page }) => {
+  await signIn(page, 'member');
+  const pages = [];
+  const placements = [
+    ...Array.from({ length: 53 }, (_, i) => boardCard(i, 'Speaker ' + i, 1)),
+    ...Array.from({ length: 97 }, (_, i) => boardCard(i + 53, 'Tall', 98)),
+    ...['Tall', 'Partner'].map(name => ({
+      ...boardCard(150, name, name === 'Tall' ? 98 : 1), quotedPersons: ['Tall', 'Partner'],
+    })),
+  ];
+  await page.route('**/api/Quotes/page?*', async route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.has('quote')) {
+      const item = placements.find(entry => entry.id === params.get('quote'));
+      return route.fulfill({ json: { items: [{ ...item, group: null }], total: 1, hasMore: false } });
+    }
+    if (params.get('search') !== 'Board fixture') return route.continue();
+    const number = Number(params.get('page'));
+    pages.push(number);
+    // A new quote arrived just before page three, repeating the last item of page two.
+    const start = (number - 1) * 48 - (number >= 3 ? 1 : 0);
+    await route.fulfill({ json: {
+      items: placements.slice(start, start + 48), total: number === 1 ? 151 : null,
+      groupedTotal: 152, hasMore: number < 4,
+    } });
+  });
+  await page.goto('/quotes?view=kanban&q=Board+fixture');
+  const board = page.getByRole('region', { name: 'Quote Columns' });
+  const tall = board.getByRole('group', { name: 'Tall' });
+  const slide = () => board.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await expect(board.locator('article')).toHaveCount(48);
+  await expect(page.getByRole('navigation', { name: 'Results Pages' })).toHaveCount(0);
+  await slide();
+  await expect(tall.locator('article')).toHaveCount(43);
+  await slide();
+  await expect(tall.locator('article')).toHaveCount(90);
+  await tall.press('End');
+  await expect(tall.locator('article')).toHaveCount(98);
+  await expect(board.getByText('"Board fixture 150"', { exact: true })).toHaveCount(2);
+  await expect(page.locator('.library-heading')).toContainText('151/151 Quotes');
+  expect(pages).toEqual([1, 2, 3, 4]);
+
+  const link = tall.getByRole('link', { name: 'Permalink' }).last();
+  await link.scrollIntoViewIfNeeded();
+  const x = await board.evaluate(element => element.scrollLeft);
+  const y = await tall.evaluate(element => element.scrollTop);
+  expect(x).toBeGreaterThan(1000);
+  expect(y).toBeGreaterThan(1000);
+  await link.click();
+  await expect(page.locator('.quote-grid article')).toHaveCount(1);
+  await page.goBack();
+  await expect(board.locator('article')).toHaveCount(152);
+  await expect.poll(() => board.evaluate(element => element.scrollLeft)).toBeCloseTo(x, -1);
+  await expect.poll(() => tall.evaluate(element => element.scrollTop)).toBeCloseTo(y, -1);
+  await expect(link).toBeInViewport();
+});
+
+test('Kanban requests a batch once when both scroll triggers meet', async ({ page }) => {
+  await signIn(page, 'member');
+  const requests = [];
+  await page.route('**/api/Quotes/page?*', async route => {
+    const number = Number(new URL(route.request().url()).searchParams.get('page'));
+    requests.push(number);
+    const items = Array.from({ length: 48 }, (_, i) => {
+      const index = (number - 1) * 48 + i;
+      return index < 47 ? boardCard(index, 'Speaker ' + index, 1) : boardCard(index, 'Long', 97);
+    });
+    await route.fulfill({ json: { items, total: 144, hasMore: number < 3 } });
+  });
+  await page.goto('/quotes?view=kanban');
+  const board = page.getByRole('region', { name: 'Quote Columns' });
+  await expect(board.locator('article')).toHaveCount(48);
+  // The last column's only loaded card and the right edge become visible together.
+  await board.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await expect(board.locator('article')).toHaveCount(96);
+  await page.getByRole('button', { name: 'Collapse All' }).click();
+  await expect(board.locator('article')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Load More' })).toBeVisible();
+  expect(requests).toEqual([1, 2]);
+});
+
+test.describe('touch Kanban', () => {
+  test.use({ hasTouch: true });
+  test('a long column retries when collapsed, waits for explicit loading and cancels stale results', async ({ page }) => {
+    await signIn(page, 'member');
+    await page.setViewportSize({ width: 375, height: 667 });
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    const pages = [];
+    await page.route('**/api/Quotes/page?*', async route => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('sort') === 'quotedPersons') {
+        return route.fulfill({ json: { items: [boardCard(999, 'Sorted', 1)], total: 1, hasMore: false } });
+      }
+      const number = Number(params.get('page'));
+      if (number === 2 && !pages.includes(2)) {
+        pages.push(number);
+        return route.fulfill({ status: 503 });
+      }
+      pages.push(number);
+      if (number === 4) await wait;
+      const items = Array.from({ length: 48 }, (_, i) => boardCard((number - 1) * 48 + i, 'Solo', 192));
+      await route.fulfill({ json: { items, total: 192, hasMore: number < 4 } });
+    });
+    const button = name => page.getByRole('button', { name, exact: true });
+    const column = page.locator('.kanban-cards');
+    try {
+      await page.goto('/quotes?view=kanban&q=Board+fixture');
+      await expect(column.locator('article')).toHaveCount(48);
+      await column.press('End');
+      await expect(page.getByRole('alert')).toContainText('Couldn’t load more quotes');
+      await button('Collapse All').tap();
+      await expect(column).toHaveCount(0);
+      await button('Retry').tap();
+      await expect(page.getByText('96 quote cards loaded')).toBeVisible();
+      await expect(button('Load More')).toBeInViewport();
+      expect(pages).toEqual([1, 2, 2]);
+      await button('Load More').tap();
+      await expect(page.getByText('144 quote cards loaded')).toBeVisible();
+      await expect(column).toHaveCount(0);
+      await button('Expand All').tap();
+      await expect(column.locator('article')).toHaveCount(144);
+      await column.press('End');
+      await expect(page.getByText('Loading more quotes…')).toBeVisible();
+      await button('Filters and Sort').tap();
+      await page.getByRole('group', { name: 'Sort Quotes' }).getByRole('button', { name: 'Person' }).tap();
+      await button('Close').tap();
+      await expect(column.locator('article')).toHaveCount(1);
+    } finally {
+      release();
+    }
+    await expect(column).toContainText('Board fixture 999');
+    await expect(button('Load More')).toHaveCount(0);
+    expect(pages).toEqual([1, 2, 2, 3, 4]);
+  });
 });
 
 test('admins can merge speakers, select beyond the loaded grid, archive with exceptions, restore and undo', async ({ page }) => {
