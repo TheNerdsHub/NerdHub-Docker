@@ -71,3 +71,40 @@ test('losing the cookie clears player data on focus and Back', async ({ page, co
   await expect(page.locator('.detail-hero')).toContainText('2 Owners');
   await expect(page.locator('.playtime-player')).toHaveCount(0);
 });
+
+test('Back to a warm catalog rechecks a silently expired login before showing private results', async ({ page, context }) => {
+  await signIn(page, 'member');
+  const publicFilters = '/games?q=Fixture+Alpha';
+  await page.goto(publicFilters + '&owners=' + firstSteamId);
+  await expect(page.locator('.card-owners summary')).toContainText('2 Owners');
+  await page.locator('main a[href="/games/200"]').click();
+  await expect(page.locator('.playtime-player').first()).toBeVisible();
+
+  // No focus or local storage notification. The catalog, directory and facets
+  // are all still in memory, so no member request would normally produce a 401.
+  await context.clearCookies();
+  await page.goBack();
+  await expect(page).toHaveURL(app + publicFilters);
+  await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeVisible();
+  await expect(page.locator('.card-owners')).toContainText('2 Owners');
+  await expect(page.locator('.card-owners summary')).toHaveCount(0);
+  await expect(page.getByText('All Owners', { exact: true })).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText(firstSteamId);
+});
+
+test('Forward cannot replay cached activity when the session cannot be verified', async ({ page, context }) => {
+  await signIn(page, 'member');
+  await page.goto('/games?q=Fixture+Alpha');
+  await page.locator('main a[href="/games/200"]').click();
+  await expect(page.locator('.playtime-player').first()).toBeVisible();
+  await page.goBack();
+  await expect(page.locator('.card-owners summary')).toContainText('2 Owners');
+  await context.clearCookies();
+  await page.route('**/api/session', route => route.fulfill({ status: 503 }));
+  const fresh = page.waitForEvent('load');
+  await page.goForward();
+  await fresh;
+  await expect(page).toHaveURL(app + '/games/200');
+  await expect(page.locator('.detail-hero')).toContainText('2 Owners');
+  await expect(page.locator('.playtime-player, a[href*="owner="]')).toHaveCount(0);
+});
