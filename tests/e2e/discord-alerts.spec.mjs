@@ -78,13 +78,21 @@ test('Discord DMs require a verified link, respect opt-out and only deliver fres
     const first = await read();
     expect(first.settings.discordDm).toBe(true);
     expect(JSON.stringify(first)).not.toContain(firstDiscordId);
+    // A prior price refresh can replace the seeded observation.
+    const deals = await (await page.request.get('/api/wishlist-deals?search=Fixture%20Alpha')).json();
+    const offer = deals.items.find(item => item.appId === 200).offers.find(row => row.compatible && row.fresh).offer;
+    expect(offer.store).toBe('Steam');
+    const amount = offer.price.final;
+    expect(amount).toBeGreaterThan(0);
+    expect(amount).toBeLessThanOrEqual(targets[0].amount);
+    expect(first.inbox[0]).toMatchObject({ appId: 200, amount, store: 'Steam', currency: 'USD' });
     const attempts = await Promise.all([claim(), claim()]);
     expect(attempts.map(res => res.status()).sort()).toEqual([200, 204]);
     const message = await attempts.find(res => res.status() === 200).json();
     expect(message).toEqual({
       token: expect.stringMatching(/^[a-f0-9]{32}$/), nonce: expect.stringMatching(/^[a-f0-9]{24}$/),
       discordId: firstDiscordId,
-      alerts: [{ appId: 200, name: 'Fixture Alpha', store: 'Steam', amount: 1999, country: 'us', currency: 'USD', expiry: null }],
+      alerts: [{ appId: 200, name: 'Fixture Alpha', store: 'Steam', amount, country: 'us', currency: 'USD', expiry: null }],
     });
     await complete(message, 'sent');
     await complete(message, 'sent', 409);
