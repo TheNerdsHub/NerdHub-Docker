@@ -77,6 +77,41 @@ test('an older catalog offer appears on sale in Wishlists without qualifying for
   await expect(card).not.toContainText('Older price');
 });
 
+test('when the last sale on page two ends the previous page remains accessible with the same filters', async ({ page }) => {
+  await signIn(page, 'member');
+  await page.clock.install();
+  let expired = false;
+  const requests = [];
+  await page.route('**/api/wishlist-deals?*', async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const number = Number(params.get('page'));
+    const sales = params.get('sales') === 'true';
+    requests.push([number, sales]);
+    const { headers, offer } = timedSale(expired);
+    if (number === 1) offer.expiry = null;
+    const total = expired && sales ? 24 : 25;
+    const items = Array.from({ length: number === 1 ? 24 : total - 24 }, (_, i) => ({
+      appId: 100 * number + i, name: 'Game ' + number + '-' + i, interested: ['Player'],
+      inCatalog: true, offers: [{ offer, compatible: false, fresh: false }],
+    }));
+    await route.fulfill({ headers, json: { country: 'us', currency: 'USD', stores: ['GOG'], pageSize: 24, total, items } });
+  });
+  await page.goto('/wishlists');
+  await page.getByRole('button', { name: 'Deals & Overlap' }).click();
+  const filter = page.getByLabel('On Sale or Free');
+  await filter.check();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText('Page 2 of 2')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Game 2-0' })).toBeVisible();
+  expired = true;
+  await page.clock.fastForward(31_000);
+  await expect(page.getByRole('link', { name: 'Game 1-0' })).toBeVisible();
+  await expect(page.getByRole('article')).toHaveCount(24);
+  await expect(filter).toBeChecked();
+  await expect(page.getByText('No synced games match these filters.')).toHaveCount(0);
+  expect(requests.slice(-3)).toEqual([[2, true], [2, true], [1, true]]);
+});
+
 test('a changed catalog revision refreshes an open deal without a wishlist sync or an alert reload', async ({ page }) => {
   await signIn(page, 'member');
   let revision = 'first';
@@ -88,6 +123,7 @@ test('a changed catalog revision refreshes an open deal without a wishlist sync 
   await page.route('**/api/catalog/revision', route => route.fulfill({ json: { revision } }));
   await page.route('**/api/wishlist-deals?*', async route => {
     dealReads++;
+    if (revision === 'offline') return route.fulfill({ status: 503 });
     const { offer } = timedSale(false);
     offer.expiry = null;
     if (revision === 'updated') offer.price = { ...offer.price, final: 500, finalFormatted: '$5.00' };
@@ -109,6 +145,18 @@ test('a changed catalog revision refreshes an open deal without a wishlist sync 
   await expect(article).toContainText('$5.00');
   await expect(price).toHaveValue('4.75');
   expect([dealReads, alertReads]).toEqual([2, 1]);
+  revision = 'offline';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('alert')).toContainText('Could not refresh wishlists');
+  await expect(article).toContainText('Price unconfirmed');
+  await expect(article).not.toContainText('% off');
+  await expect(price).toHaveValue('4.75');
+  revision = 'restored';
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(article).toContainText('$9.99');
+  await expect(price).toHaveValue('4.75');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect([dealReads, alertReads]).toEqual([4, 1]);
 });
 
 test('a target at capacity supports cancel, validation, conflicts and edits without resetting delivery', async ({ page }) => {
@@ -147,8 +195,21 @@ test('a target at capacity supports cancel, validation, conflicts and edits with
     await page.getByRole('button', { name: 'Reload Alerts' }).click();
     await edit.click();
     await price.fill('7.75');
-    await save.click();
+    let release;
+    const delayed = new Promise(resolve => { release = resolve; });
+    await page.route('**' + path, async route => {
+      await delayed;
+      await route.continue();
+    }, { times: 1 });
+    const account = page.getByRole('button', { name: 'By Account' });
+    try {
+      await save.click();
+      await expect(account).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Deals & Overlap' })).toBeDisabled();
+      await expect(save).toBeDisabled();
+    } finally { release(); }
     await expect(edit).toBeVisible();
+    await expect(account).toBeEnabled();
     expect(await settings()).toMatchObject({ quietFrom: 120, quietUntil: 600, enabled: false,
       targets: [{ ...targets[0], amount: 775 }, ...targets.slice(1)] });
     await page.reload();
