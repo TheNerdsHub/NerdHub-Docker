@@ -226,8 +226,10 @@ For IGDB metadata matching in the admin console, set `IGDB_CLIENT_ID` and
 [Twitch application credentials](https://api-docs.igdb.com/#getting-started).
 Existing installations can reuse these credentials. Back up the registry before upgrading
 and update app replicas together. The first start adds platform icon and grouping defaults
-to recognized entries. To refresh older editions, open **Admin → Platforms & Stores**,
-select **All IGDB matches** and choose **Refresh Platform & Storefront Availability**.
+to recognized entries. For existing libraries open **Admin → Platforms & Stores**.
+Run **Match Steam Games to IGDB** and [review uncertain matches](https://github.com/TheNerdsHub/NerdHub-Docker/wiki/Steam-and-IGDB).
+Then select **All IGDB matches** and choose **Refresh Platform & Storefront Availability**.
+Future Steam imports can queue matching with the same credentials.
 This preserves manual links and hidden sellers. The [administration guide](https://github.com/TheNerdsHub/NerdHub-Docker/wiki/Platforms-and-stores)
 covers scheduling and review.
 

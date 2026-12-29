@@ -104,6 +104,7 @@ test('a later planner page flags both an unavailable pick and a changed pick bef
   await page.setViewportSize({ width: 375, height: 667 });
   await signIn(page, 'member');
   const { id } = await (await page.request.get('/api/Games/200')).json();
+  const { id: editionId } = await (await page.request.get('/api/Games/201')).json();
   const alpha = {
     id, name: 'Fixture Alpha', reason: 'Owners can join', owners: [], buyers: [], buyersNeeded: 0,
     mode: { unverified: false, minPlayers: 2, maxPlayers: 4, connection: 'Online', stores: ['Steam'] },
@@ -115,14 +116,14 @@ test('a later planner page flags both an unavailable pick and a changed pick bef
   const saves = [];
   await page.route('**/api/party/shortlists', route => {
     if (route.request().method() === 'POST') saves.push(route.request().postDataJSON());
-    return route.fulfill({ json: { players: 2, items: saves.length ? [{ gameId: id, name: alpha.name }] : [] } });
+    return route.fulfill({ json: { players: 2, items: saves.length ? [{ gameId: editionId, name: alpha.name }] : [] } });
   });
   await page.route('**/api/party/plan?*', route => {
     const current = Number(new URL(route.request().url()).searchParams.get('page'));
     const { checkPicks } = route.request().postDataJSON();
     checks.push({ current, checkPicks });
     const returning = checkPicks.includes(id);
-    const updated = returning ? { ...alpha, reason: 'One owner can host' } : alpha;
+    const updated = { ...alpha, editionId, reason: returning ? 'One owner can host' : alpha.reason };
     const available = returning ? [updated] : earlier;
     return route.fulfill({ json: {
       page: current, last: 2, total: 25, items: current === 1 ? earlier : [updated],
@@ -133,12 +134,16 @@ test('a later planner page flags both an unavailable pick and a changed pick bef
   await selectPlayers(page);
   await page.getByRole('button', { name: 'Find Games' }).click();
   const pick = name => page.getByRole('article').filter({ hasText: name }).getByRole('button', { name: 'Add to Shortlist' });
+  await expect(page.getByRole('article').getByRole('link', { name: 'Fixture Alpine' }))
+    .toHaveAttribute('href', '/games/201');
   await pick('Fixture Alpine').click();
   const pagination = page.getByRole('navigation', { name: 'Matches' });
   await pagination.getByRole('button', { name: 'Next' }).click();
   await pick('Fixture Alpha').click();
   const detail = page.getByRole('article').getByRole('link', { name: 'Fixture Alpha' });
-  await detail.click();
+  await expect(detail).toHaveAttribute('href', '/games/' + editionId);
+  await detail.press('Enter');
+  await expect(page).toHaveURL(app + '/games/' + editionId);
   await page.getByRole('link', { name: 'Back to Game Night' }).click();
   await expect(detail).toBeFocused();
   await expect(pagination).toContainText('2 of 2');
@@ -160,6 +165,8 @@ test('a later planner page flags both an unavailable pick and a changed pick bef
   expect(saves).toHaveLength(1);
   expect(saves[0]).toMatchObject({ games: [id], plan: { status: 'both', size: 2 } });
   expect(saves[0].plan).not.toHaveProperty('systems');
+  await expect(page.locator('.shortlist').getByRole('link', { name: alpha.name }))
+    .toHaveAttribute('href', '/games/' + editionId);
 });
 
 for (const width of [375, 1280]) {

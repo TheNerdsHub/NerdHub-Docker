@@ -100,6 +100,15 @@ This overlay enables IGDB and SteamGridDB with fixture credentials and local TLS
 IGDB, SteamGridDB and their image hosts. The standard suite keeps both providers disabled.
 Both use the internal Compose network.
 
+The isolated Steam directory exercises exact App ID matches, repeated regional products,
+competing editions, duplicate IGDB IDs and games without a confirmed product. A synthetic
+PEAK example verifies platform filters, Discord lookup and the preservation of pricing,
+artwork, manual links and owner activity. New library, admin and Playnite imports match
+in the background. A merged pending app still accepts its Steam details. A provider
+product change preserves the last good discovery and opens a review until recovery.
+The wiki uses `steam-igdb-peak.png`, `steam-igdb-report.png`, `steam-igdb-review.png`
+and `steam-igdb-preview.png` from this suite.
+
 The same provider tests exact product links, platform evidence, review of related editions
 and all three refresh scopes. A corrected URL and a hidden seller survive the next refresh.
 When two products compete for a store, an administrator chooses one in the editor and the
@@ -116,9 +125,10 @@ The overlay mounts the page and its sample read-only, compares the sample to the
 the offline download for all seven proposed changes and a single selection. If the fixture intentionally
 changes, review the generated file before updating `docs/igdb-sample.json` in the backend checkout.
 A member submits an IGDB mod, encounters the duplicate warning and triggers an admin suggestion using the parent ID.
-The SteamGridDB cases exercise exact Steam IDs, title selection, filtered pages, missing games,
+The SteamGridDB cases exercise exact Steam IDs, title selection, PEAK Hero fallback and resizing,
+separate grid and Hero links, filtered pages, missing games,
 rate limits, retry, image validation, save and restore, public credits and the compiled Discord embed.
-The fixture IDs and image paths are synthetic. They cannot measure provider coverage in a real catalog.
+The artwork and provider replies are synthetic. They cannot measure provider coverage in a real catalog.
 
 ## Recovery, performance and release checks
 

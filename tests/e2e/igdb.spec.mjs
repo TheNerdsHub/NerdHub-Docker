@@ -25,7 +25,23 @@ async function admin(page) {
     call(item(id) + '/details', status, { expectedRevision: revision, expectedRootId: id, ...fields });
   const preview = (id, revision, igdbId, status = 200) =>
     call(link(id) + '-preview', status, { igdbId, expectedRevision: revision, expectedRootId: id });
-  return { call, draft, edit, headers, preview };
+  async function runJob(data, button, path = '/api/update-jobs') {
+    const response = button ? (await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/update-jobs'),
+      button.click(),
+    ]))[0] : await page.request.post(path, { headers, data });
+    if (button) expect(response.request().postDataJSON()).toEqual(data);
+    expect(response.status()).toBe(202);
+    const { operationId } = await response.json();
+    let job;
+    await expect.poll(async () => {
+      job = await call('/api/update-jobs/' + operationId);
+      return job.progress;
+    }, { timeout: 25000 }).toBe(100);
+    expect(job.phase, JSON.stringify(job.result)).toBe('Completed');
+    return job.result;
+  }
+  return { call, draft, edit, headers, preview, runJob };
 }
 
 async function checkOfflineReport(page, batch) {
@@ -146,7 +162,12 @@ test('a preview binds the edition and revision, keeps overrides through a relink
   expect((await call(metadata + '/igdb?title=Polaris')).map(game => game.id)).toEqual([target, 970101]);
   expect(await call(metadata + '/igdb?id=' + target)).toMatchObject([{ id: target, name: 'Polaris',
     cover: cdn + 't_cover_small/co970100.jpg', year: 2024 }]);
-  await preview(editionId(6), 0, target, 409);
+  // An existing Steam edition can preview additional platforms without replacing its source.
+  const steam = await draft(editionId(6));
+  expect(await preview(editionId(6), steam.edition.editRevision, target)).toMatchObject({
+    steamAppId: 761006, steamEvidence: 'unverified', previousId: 970006,
+  });
+  expect(await draft(editionId(6))).toEqual(steam);
   await preview(id, revision, 999999, 404);
   const stale = await preview(id, revision, target);
   expect(stale).toMatchObject({ previousId: source, name: 'Polaris', currentName: 'Art sample 01',
@@ -165,8 +186,8 @@ test('a preview binds the edition and revision, keeps overrides through a relink
   await edit(id, revision, overrides);
   const edited = await draft(id);
   expect(edited.edition).toMatchObject({ headerImage: cdn + 't_720p/alt970000.jpg', portraitImage: cdn + 't_cover_big/co970000.jpg' });
-  expect(edited.headerArt).toMatchObject({ imageId: 'alt970000', source: 'IGDB artwork', width: 1200, height: 600 });
-  expect(edited.portraitArt).toMatchObject({ imageId: 'co970000', source: 'IGDB cover' });
+  expect(edited.headerArt).toMatchObject({ igdbId: source, imageId: 'alt970000', source: 'IGDB artwork', width: 1200, height: 600 });
+  expect(edited.portraitArt).toMatchObject({ igdbId: source, imageId: 'co970000', source: 'IGDB cover' });
   expect((await call(artwork + '?id=' + id)).items[0].status).toBe('manual');
   await call(link(id), 409, { igdbId: target, previewToken: stale.previewToken });
   await preview(id, revision, target, 409);
@@ -188,14 +209,14 @@ test('a preview binds the edition and revision, keeps overrides through a relink
   await edit(id, linked.edition.editRevision, { restoreFields: ['headerImage', 'name'] });
   const restored = await draft(id);
   expect(restored.edition).toMatchObject({ name: 'Polaris', headerImage: plan.header.url, portraitImage: edited.edition.portraitImage });
-  expect(restored.headerArt.imageId).toBe(plan.header.imageId);
+  expect(restored.headerArt).toMatchObject({ igdbId: target, imageId: plan.header.imageId });
   expect(restored.portraitArt).toEqual(edited.portraitArt);
   const again = await call(artwork + '?id=' + id);
   expect(again.items[0].status).toBe('unchanged');
   expect(await call(artwork + '?id=' + id)).toEqual(again);
   expect(await draft(id)).toEqual(restored);
   await edit(id, restored.edition.editRevision, { restoreFields: ['portraitImage'] });
-  expect((await draft(id)).portraitArt.imageId).toBe(plan.portrait.imageId);
+  expect((await draft(id)).portraitArt).toMatchObject({ igdbId: target, imageId: plan.portrait.imageId });
   expect((await call(item(id))).portraitImage).toBe(plan.portrait.url);
 });
 
@@ -619,24 +640,8 @@ test('a member adds an IGDB mod once and the parent ID leads admins to its base 
 });
 
 test('exact IGDB links, availability jobs, manual corrections and exclusions use the same edition', async ({ page }) => {
-  const { call, draft, headers, edit, preview } = await admin(page);
-  const run = async (options, button) => {
-    const data = { kind: 'availability', ...options };
-    const response = button ? (await Promise.all([
-      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/update-jobs'),
-      button.click(),
-    ]))[0] : await page.request.post('/api/update-jobs', { headers, data });
-    if (button) expect(response.request().postDataJSON()).toEqual(data);
-    expect(response.status()).toBe(202);
-    const { operationId } = await response.json();
-    let job;
-    await expect.poll(async () => {
-      job = await call('/api/update-jobs/' + operationId);
-      return job.progress;
-    }, { timeout: 25000 }).toBe(100);
-    expect(job.phase, JSON.stringify(job.result)).toBe('Completed');
-    return job.result;
-  };
+  const { call, draft, edit, preview, runJob } = await admin(page);
+  const run = (options, button) => runJob({ kind: 'availability', ...options }, button);
   const id = editionId(7);
   const match = await preview(id, (await draft(id)).edition.editRevision, 970007);
   const stores = ['Microsoft Store', 'PlayStation', 'Nintendo', 'Google Play', 'App Store'];
@@ -759,4 +764,345 @@ test('the native Steam link stays fixed when an admin edits other stores', async
   expect((await draft(id)).edition).toMatchObject({
     appid: 761006, storefronts: [{ storeId: 'gog', source: 'Manual', url }],
   });
+});
+
+const steamQueue = metadata + '/unlinked?queue=steam-igdb';
+const reviewEdition = id => '/games/' + id + '?review=igdb';
+const steamDetail = appId => '/api/Games/' + appId;
+const peakAvailability = {
+  platforms: ['PC', 'PlayStation', 'Xbox', 'Nintendo'],
+  stores: ['Steam', 'GOG', 'Microsoft Store', 'PlayStation'],
+};
+
+async function verifyPeak(page, { call, draft }, before) {
+  // IGDB deliberately supplies a different title, artwork and genre. Its
+  // platform list also contains two consoles without a store product.
+  const game = await call(item(before.id));
+  expect(game).toMatchObject({
+    id: before.id, appid: 780120, igdbId: 972120, name: 'PEAK', ownerCount: 1,
+    headerImage: before.headerImage, genres: before.genres, notes: before.notes,
+    platforms: before.platforms, shortDescription: before.shortDescription,
+    totalPlaytimeMinutes: 120, ownerPlatforms: before.ownerPlatforms,
+    playtimeByUser: before.playtimeByUser, priceOverview: before.priceOverview,
+    priceObservation: before.priceObservation, availability: peakAvailability,
+  });
+  expect(game.steamIgdbCandidates).toBeUndefined();
+  expect(game.steamIgdbStatus).toBeUndefined();
+  const links = game.listings.map(row => row.store);
+  expect(links.map(row => row.name)).toEqual(peakAvailability.stores);
+  expect(links[0].url).toBe('https://store.steampowered.com/app/780120');
+  expect(links[1]).toMatchObject({ source: 'Manual', url: 'https://www.gog.com/game/peak_corrected' });
+  const saved = await draft(game.id);
+  expect(saved.excludedStoreIds).toEqual(['googleplay']);
+  expect(saved.defaults.storefronts.some(row => row.url === 'https://www.gog.com/game/peak_provider')).toBe(true);
+  expect(saved.defaults.storefronts.some(row => row.storeId === 'googleplay')).toBe(true);
+  const lookup = await call('/api/game-lookup?appId=780120');
+  expect(lookup.game.availability).toEqual(peakAvailability);
+  expect(lookup.game.igdbId).toBe(972120);
+  // The bot can filter on a platform supplied only by IGDB, even without a store product.
+  const pick = await call('/api/game-lookup/random?genre=Adventure&platform=Xbox%20Series%20X%7CS');
+  expect(pick.game).toMatchObject({ appid: 780120, igdbId: 972120, availability: peakAvailability });
+  const catalog = await call('/api/catalog?search=PEAK&availableOn=Xbox&availableFrom=PlayStation');
+  expect(catalog.items).toMatchObject([{ name: 'PEAK', availability: peakAvailability }]);
+
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/games/' + game.id);
+  const hero = page.locator('.detail-hero');
+  await expect(hero.getByRole('heading', { name: 'PEAK', exact: true })).toBeVisible();
+  await expect(hero).toContainText('$19.99');
+  for (const platform of peakAvailability.platforms)
+    await expect(hero.getByText(platform, { exact: true })).toBeVisible();
+  await expect(hero).toContainText('4 stores');
+  await expect(page.locator('#storefronts').getByRole('link')).toHaveCount(4);
+  await expect(page.getByText(/Platforms and store links from IGDB/)).toBeVisible();
+  await hero.screenshot({ path: '/artifacts/steam-igdb-peak.png', animations: 'disabled' });
+
+  // A normal Edit Game visit starts with Provider Match collapsed. Searching
+  // should leave it open, and cancelling the preview must not change the link.
+  await hero.getByRole('button', { name: 'Edit Game', exact: true }).click();
+  const editor = page.getByRole('region', { name: 'Edit Game Details' });
+  await editor.getByText('Provider Match', { exact: true }).click();
+  await editor.getByLabel('IGDB Title or ID').fill('PEAK');
+  await editor.getByRole('button', { name: 'Find Matches' }).click();
+  await editor.getByRole('button', { name: 'Preview PEAK (IGDB fixture)' }).click();
+  await expect(editor.getByRole('region', { name: 'Review IGDB Match' })).toContainText('Steam App ID 780120');
+  await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect(await draft(game.id)).toEqual(saved);
+}
+
+test('Steam backfill links exact editions, keeps native data and sends competing products to admin review', async ({ page }) => {
+  const session = await admin(page);
+  const { call, runJob, draft, preview } = session;
+  const peak = await call(steamDetail(780120));
+  const alpine = await call(steamDetail(201));
+  const duplicate = await call(steamDetail(203));
+  const other = await call(item(editionId(3)));
+  expect(peak).toMatchObject({ id: editionId(21), name: 'PEAK', priceOverview: { final: 1999 } });
+  expect(peak.igdbId).toBeUndefined();
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto('/admin?section=platforms');
+  const panel = page.getByRole('region', { name: 'Steam games on IGDB' });
+  const result = await runJob({ kind: 'steam-igdb' }, panel.getByRole('button', { name: 'Match Steam Games to IGDB' }));
+  expect(result).toMatchObject({ linked: 1, ambiguous: 1, duplicates: 1, failed: 0 });
+  expect(result.changes).toEqual(expect.arrayContaining([
+    expect.objectContaining({ gameId: peak.id, status: 'linked', igdbIds: [972120] }),
+    expect.objectContaining({ gameId: alpine.id, status: 'ambiguous', igdbIds: [972201, 972202] }),
+    expect.objectContaining({ gameId: duplicate.id, status: 'duplicate', igdbIds: [970003] }),
+  ]));
+  const lookups = (await call(identity + '/observations')).filter(row => row.kind === 'igdb-steam');
+  expect(lookups.some(row => row.ids.includes(780120) && row.ids.includes(201))).toBe(true);
+  expect(lookups.flatMap(row => row.ids)).not.toContain(205);
+  expect(lookups.flatMap(row => row.ids)).not.toContain(761006);
+  await panel.getByText(/^Steam to IGDB Report/).click();
+  await expect(panel.getByRole('link', { name: alpine.name })).toHaveAttribute('href', reviewEdition(alpine.id));
+  await panel.screenshot({ path: '/artifacts/steam-igdb-report.png', animations: 'disabled' });
+  await panel.getByRole('link', { name: 'Review Steam Games for IGDB' }).click();
+  const table = page.getByRole('table', { name: 'Steam games waiting for IGDB' });
+  await expect(table.getByText(/972201, 972202/)).toBeVisible();
+  await expect(table.getByText(/970003/)).toBeVisible();
+  await expect(table).not.toContainText('PEAK');
+  await expect(table).not.toContainText('Fixture Blocklisted');
+  await table.screenshot({ path: '/artifacts/steam-igdb-review.png', animations: 'disabled' });
+  const choices = (await call(steamQueue)).items;
+  expect(choices.find(row => row.id === alpine.id)).toMatchObject({
+    steamIgdbStatus: 'ambiguous', steamIgdbCandidates: [972201, 972202],
+  });
+  expect(choices.find(row => row.id === duplicate.id)).toMatchObject({
+    steamIgdbStatus: 'duplicate', steamIgdbCandidates: [970003],
+  });
+  const warning = await preview(duplicate.id, (await draft(duplicate.id)).edition.editRevision, 970003);
+  expect(warning).toMatchObject({ duplicateGameId: other.id, steamEvidence: 'exact' });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(table.getByRole('link', { name: duplicate.name })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await table.getByRole('link', { name: duplicate.name }).click();
+  const editor = page.getByRole('region', { name: 'Edit Game Details' });
+  await editor.getByRole('button', { name: 'Preview IGDB 970003' }).click();
+  await expect(editor.getByRole('link', { name: /Compare the other edition/ }))
+    .toHaveAttribute('href', '/games/' + other.id);
+  await page.goBack();
+  await expect(table.getByText(/970003/)).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  const pending = await draft(alpine.id);
+  expect(pending.edition.igdbId).toBeUndefined();
+  await call(link(alpine.id), 409, { igdbId: 972201 });
+  await preview(alpine.id, pending.edition.editRevision, 972120, 409);
+
+  await table.getByRole('link', { name: alpine.name, exact: true }).click();
+  await expect(page).toHaveURL(app + reviewEdition(alpine.id));
+  await expect(editor.getByRole('button', { name: 'Preview IGDB 972201' })).toBeVisible();
+  await editor.getByRole('button', { name: 'Preview IGDB 972202' }).click();
+  const choice = editor.getByRole('region', { name: 'Review IGDB Match' });
+  await expect(choice).toContainText('Fixture Alpine Deluxe');
+  await expect(choice).toContainText('Nintendo');
+  await expect(choice.getByRole('img')).toHaveCount(0);
+  await choice.screenshot({ path: '/artifacts/steam-igdb-preview.png', animations: 'disabled' });
+  expect(await draft(alpine.id)).toEqual(pending);
+  await choice.getByRole('button', { name: 'Confirm IGDB Match' }).click();
+  await expect(editor).toBeHidden();
+  const saved = await call(item(alpine.id));
+  expect(saved).toMatchObject({
+    name: alpine.name, appid: 201, igdbId: 972202, genres: alpine.genres, headerImage: alpine.headerImage,
+    ownerCount: alpine.ownerCount, priceOverview: alpine.priceOverview, usPrices: alpine.usPrices,
+  });
+  expect(saved.availability.platforms).toContain('Nintendo');
+  expect((await call(steamQueue)).items.some(row => row.id === alpine.id)).toBe(false);
+  expect((await call(item(duplicate.id))).igdbId).toBeUndefined();
+  expect(await call(item(other.id))).toEqual(other);
+  expect((await call(steamDetail(205))).igdbId).toBeUndefined();
+
+  // Retrying discovery must neither replace a manual choice nor re-link a Steam edition.
+  const repeated = await runJob({ kind: 'steam-igdb' });
+  expect(repeated.linked).toBe(0);
+  expect(repeated.changes.some(row => [peak.id, alpine.id].includes(row.gameId))).toBe(false);
+  expect(await call(item(alpine.id))).toEqual(saved);
+  await verifyPeak(page, session, peak);
+  await runJob({ kind: 'metadata', appIds: [780120] });
+  const refreshed = await call(item(peak.id));
+  expect(refreshed).toMatchObject({
+    appid: 780120, igdbId: 972120, shortDescription: 'Metadata from the Steam fixture.',
+    notes: peak.notes, totalPlaytimeMinutes: 120, availability: peakAvailability,
+  });
+  expect(refreshed.listings.find(row => row.store.storeId === 'gog').store).toMatchObject({
+    source: 'Manual', url: 'https://www.gog.com/game/peak_corrected',
+  });
+  expect((await draft(peak.id)).excludedStoreIds).toEqual(['googleplay']);
+  const requests = (await call(identity + '/observations')).filter(row => row.kind === 'igdb-steam');
+  expect(requests.flatMap(row => row.ids).filter(id => id === 780120)).toEqual([780120]);
+});
+
+test('one edition without a Steam product requires an explicit preview and confirmation even on a phone', async ({ page }) => {
+  const { call, runJob } = await admin(page);
+  const game = await call(steamDetail(202));
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(reviewEdition(game.id));
+  const editor = page.getByRole('region', { name: 'Edit Game Details' });
+  const match = editor.getByRole('button', { name: 'Match by Steam App ID' });
+  expect(await runJob({ kind: 'steam-igdb', gameId: game.id }, match)).toMatchObject({
+    checked: 1, linked: 0, unmatched: 1, failed: 0,
+  });
+  await expect(editor.getByText(/No exact Steam match was found/)).toBeVisible();
+  const search = editor.getByLabel('IGDB Title or ID');
+  await search.fill(game.name);
+  await editor.getByRole('button', { name: 'Find Matches' }).click();
+  await editor.getByRole('button', { name: 'Preview Fixture Free' }).click();
+  const review = editor.getByRole('region', { name: 'Review IGDB Match' });
+  await expect(review).toContainText('IGDB can’t confirm a unique Steam product');
+  await expect(review).toContainText('972302');
+  expect((await call(item(game.id))).igdbId).toBeUndefined();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await review.getByRole('button', { name: 'Confirm IGDB Match' }).click();
+  await expect(editor).toBeHidden();
+  expect(await call(item(game.id))).toMatchObject({
+    name: game.name, appid: 202, igdbId: 972302, isFree: true, steamOffer: game.steamOffer,
+    availability: { platforms: ['PC', 'Nintendo'], stores: ['Steam', 'Nintendo'] },
+  });
+});
+
+async function waitForAutomaticMatch(call, appId, igdbId) {
+  let game;
+  await expect.poll(async () => {
+    game = await call(steamDetail(appId));
+    return game.igdbId;
+  }, { timeout: 30000, message: 'Waiting for automatic IGDB discovery for Steam ' + appId }).toBe(igdbId);
+  expect(game.availability.platforms).toContain('Nintendo');
+  expect(game.availability.stores).toEqual(['Steam', 'Nintendo']);
+  expect(game.listings.find(row => row.store.name === 'Nintendo').store).toMatchObject({
+    source: 'IGDB', url: 'https://www.nintendo.com/us/store/products/fixture-' + igdbId + '-switch/',
+  });
+  return game;
+}
+
+test('a new Steam library game picks up its IGDB platforms without a separate backfill', async ({ page }) => {
+  const { call, runJob } = await admin(page);
+  await call(steamDetail(206), 404);
+  await runJob({ kind: 'libraries', steamIds: [firstSteamId], appIds: [206] });
+  const game = await waitForAutomaticMatch(call, 206, 972206);
+  expect(game).toMatchObject({
+    name: 'Fixture Imported', shortDescription: 'Metadata from the Steam fixture.', ownerCount: 1,
+    ownerPlatforms: { [firstSteamId]: ['Steam'] }, playtimeByUser: { [firstSteamId]: { playtime_forever: 125 } },
+  });
+  expect(await call('/api/steam/games/206/achievement-progress')).toContainEqual(
+    expect.objectContaining({ steamId: firstSteamId, status: 'synced' }));
+});
+
+test('a manually added Steam app gains IGDB listings and retains its admin overrides', async ({ page }) => {
+  const { call, headers, runJob } = await admin(page);
+  const name = 'Member Racer (group edition)';
+  const response = await page.request.post('/api/Games/manual', {
+    headers, multipart: { AppId: '780106', Name: name, Cover: coverPng },
+  });
+  await expect(response).toBeOK();
+  const saved = await response.json();
+  const game = await waitForAutomaticMatch(call, 780106, 972106);
+  expect(game).toMatchObject({ id: saved.id, name, headerImage: saved.headerImage });
+  await runJob({ kind: 'metadata', appIds: [780106] });
+  expect(await call(item(saved.id))).toMatchObject({
+    igdbId: 972106, name, headerImage: saved.headerImage, availability: game.availability,
+  });
+});
+
+test('a Playnite Steam import matches by ID before fetching Steam metadata and retains the match after refresh', async ({ page }) => {
+  const { call, headers, runJob } = await admin(page);
+  const response = await page.request.post('/api/Games/playnite', {
+    headers, multipart: {
+      steamId: firstSteamId,
+      file: { name: 'steam.csv', mimeType: 'text/csv', buffer: Buffer.from(
+        'Name,Sources,Game Id,Time Played\nCoastal Courier,Steam,780107,5400\nFixture Blocklisted,Steam,205,100000\n') },
+    },
+  });
+  await expect(response).toBeOK();
+  expect(await response.json()).toMatchObject({ imported: 1, skipped: 1 });
+  const before = await waitForAutomaticMatch(call, 780107, 972107);
+  expect(before).toMatchObject({ name: 'Coastal Courier', totalPlaytimeMinutes: 90 });
+  // Merging a Playnite import before fetching Steam details must not hide it
+  // from either the review table, Select All or the scoped pending job.
+  const pair = { sourceId: before.id, targetId: editionId(2) };
+  const check = await call('/api/Games/merge-preview', 200, [pair]);
+  await call('/api/Games/merge', 204, { ...pair, expectedRevision: check.revision });
+  try {
+    const pending = metadata + '/pending-steam';
+    expect(await call(pending)).toContain(780107);
+    expect((await call(metadata + '/unlinked')).items.some(row => row.id === before.id)).toBe(true);
+    await runJob([780107], null, pending);
+    expect(await call(pending)).not.toContain(780107);
+  } finally {
+    const history = await call('/api/Games/merge-history');
+    await call('/api/Games/undo-merge', 204, { expectedRevision: history.revision, revision: history.items[0].revision });
+  }
+  expect(await call(item(before.id))).toMatchObject({
+    appid: 780107, igdbId: 972107, name: 'Coastal Courier', shortDescription: 'Metadata from the Steam fixture.',
+    totalPlaytimeMinutes: 90, availability: before.availability,
+  });
+  expect((await call(steamDetail(205))).igdbId).toBeUndefined();
+  const requests = (await call(identity + '/observations')).filter(row => row.kind === 'igdb-steam');
+  expect(requests.flatMap(row => row.ids).filter(id => id === 780107)).toEqual([780107]);
+  expect(requests.flatMap(row => row.ids)).not.toContain(205);
+});
+
+test('an IGDB product change preserves the last verified platforms and links until the listing agrees again', async ({ page }) => {
+  const { call, draft, headers, runJob } = await admin(page);
+  const response = await page.request.post('/api/Games/manual', {
+    headers, multipart: { AppId: '780108', Name: 'Fixture Crossing' },
+  });
+  await expect(response).toBeOK();
+  const original = await waitForAutomaticMatch(call, 780108, 972108);
+  const refresh = { kind: 'availability', gameId: original.id };
+  expect(await runJob(refresh)).toMatchObject({ checked: 1, updated: 0, ambiguous: 1 });
+  const changed = await call(item(original.id));
+  expect(changed).toMatchObject({ appid: 780108, igdbId: 972108, availability: original.availability, listings: original.listings });
+  expect(changed.steamIgdbConflictAt).toBeUndefined();
+  expect((await draft(original.id)).steamIgdbStatus).toBe('conflict');
+  expect((await call(steamQueue)).items.find(row => row.id === original.id)).toMatchObject({
+    steamIgdbStatus: 'conflict', steamIgdbCandidates: [972108],
+  });
+  await page.goto(reviewEdition(original.id));
+  await expect(page.getByText(/IGDB no longer confirms this Steam product/)).toBeVisible();
+  expect(await runJob({ kind: 'steam-igdb', gameId: original.id })).toMatchObject({ checked: 0, linked: 0 });
+  expect(await runJob(refresh)).toMatchObject({ checked: 1, updated: 1, ambiguous: 0 });
+  expect((await draft(original.id)).steamIgdbStatus).toBe('automatic');
+  expect((await call(steamQueue)).items.some(row => row.id === original.id)).toBe(false);
+  expect((await call(item(original.id))).availability).toEqual(original.availability);
+});
+
+test('PEAK headers support SteamGridDB Heroes by Steam app and title, with separate artist links', async ({ page }) => {
+  const { draft, edit } = await admin(page);
+  const id = editionId(21);
+  const original = await draft(id);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/games/' + id);
+  await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Edit Game Details' });
+  await panel.getByText('Artwork', { exact: true }).click();
+  await expect(panel.getByText(/Optional vertical box art in Game Details/)).toBeVisible();
+  await panel.getByText('Find Artwork on SteamGridDB', { exact: true }).click();
+  const headers = panel.getByRole('button', { name: 'Find Headers' });
+  await headers.click();
+  await expect(panel.getByRole('link', { name: 'Grid Artist' })).toHaveAttribute('href', 'https://www.steamgriddb.com/grid/1');
+  const heroes = panel.getByRole('button', { name: 'Heroes', exact: true });
+  await heroes.click();
+  const artist = panel.getByRole('link', { name: 'Peak Artist' });
+  await expect(artist).toHaveAttribute('href', 'https://www.steamgriddb.com/hero/9');
+  await expect(panel.getByRole('button', { name: 'Use as Header', exact: true })).toBeEnabled();
+  await panel.getByRole('button', { name: 'Search SteamGridDB' }).click();
+  await expect(headers).toHaveCount(2);
+  await headers.last().click();
+  await expect(panel).toContainText('1 (content tags)');
+  await expect(heroes).toHaveAttribute('aria-pressed', 'true');
+  await expect(artist).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+  await panel.getByRole('button', { name: 'Use as Header', exact: true }).click();
+  await panel.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(panel).toBeHidden();
+  const saved = await draft(id);
+  expect(saved.headerArt).toMatchObject({
+    source: 'SteamGridDB', steamGridType: 'hero', imageId: '9', width: 1280, height: 413, author: 'Peak Artist',
+  });
+  expect(saved.edition.portraitImage).toBe(original.edition.portraitImage);
+  await page.reload();
+  await expect(page.locator('.detail-hero .art-credit a').first()).toHaveAttribute('href', 'https://www.steamgriddb.com/hero/9');
+  await expect.poll(() => page.locator('.detail-hero > img').evaluate(img => img.naturalWidth)).toBe(1280);
+  await edit(id, saved.edition.editRevision, { restoreFields: ['headerImage'] });
+  expect((await draft(id)).edition.headerImage).toBe(original.edition.headerImage);
 });

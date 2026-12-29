@@ -1,11 +1,46 @@
 // All DNS aliases and credentials are local to the opt-in Compose overlay.
 export const igdbHosts = new Set(['id.twitch.tv', 'api.igdb.com', 'images.igdb.com', 'shared.fastly.steamstatic.com']);
 
+// The external ID, IGDB game ID and Steam App ID are deliberately distinct.
+// Two source records can describe one game (PEAK) or two different games (Alpine).
+const steamProducts = [
+  [780120, 972120], [201, 972201], [203, 970003], [205, 972205],
+  [201, 972202], [206, 972206], [780106, 972106], [780107, 972107], [780120, 972120],
+  [780108, 972108],
+].map(([appId, game], i) => ({
+  id: 810001 + i, uid: String(appId), game, external_game_source: { id: 1, name: 'Steam' },
+}));
+
+const supplementalTitles = new Map([
+  [972120, 'PEAK (IGDB fixture)'], [972201, 'Fixture Alpine'], [972202, 'Fixture Alpine Deluxe'],
+  [972205, 'Fixture Blocklisted'], [972206, 'Fixture Imported'], [972106, 'Member Racer'], [972107, 'Coastal Courier'],
+  [972108, 'Fixture Crossing'],
+  // Only discoverable by manual title or ID search. No Steam product corroborates it.
+  [972302, 'Fixture Free'],
+]);
+
+function steamMatches(query, response, json, observations) {
+  const match = query.match(/^fields ([\w.,]+); where external_game_source\.name ~ "Steam" & \((uid = "\d+"(?: \| uid = "\d+")*)\); sort id asc; limit 500; offset (\d+);$/);
+  const fields = match?.[1].split(',');
+  if (!fields || !['id', 'uid', 'game', 'external_game_source.name'].every(field => fields.includes(field)))
+    return json(response, { error: 'expected_batched_steam_ids' }, 400);
+  const ids = [...match[2].matchAll(/uid = "(\d+)"/g)].map(item => Number(item[1]));
+  const offset = Number(match[3]);
+  if (ids.length > 100 || new Set(ids).size !== ids.length || ids.some(id => id < 1 || id > 2147483647))
+    return json(response, { error: 'expected_distinct_steam_ids' }, 400);
+  observations.push({ kind: 'igdb-steam', ids });
+  const rows = steamProducts.filter(row => ids.includes(Number(row.uid)));
+  return json(response, rows.slice(offset, offset + 500));
+}
+
 function game(id) {
   const kind = id % 4;
-  const name = id === 970100 ? 'Polaris' : id === 970101 ? 'Polaris Deluxe' : 'Linked title ' + id;
+  const name = supplementalTitles.get(id) ?? (id === 970100 ? 'Polaris' : id === 970101 ? 'Polaris Deluxe' : 'Linked title ' + id);
   const platform = id < 970010 || id >= 970100 ? { id: 6, name: 'PC (Microsoft Windows)' }
     : id < 970015 ? { id: 130, name: 'Nintendo Switch' } : { id: 11, name: 'Xbox' };
+  const products = steamProducts.filter(row => row.game === id).map(row => ({
+    ...row, platform, url: 'https://store.steampowered.com/app/' + row.uid,
+  }));
   const image = (prefix, width, height, other = {}) => ({ image_id: prefix + id, width, height, ...other });
   return {
     id, name, slug: name.toLowerCase().replaceAll(' ', '-'), summary: name + ' summary.',
@@ -13,6 +48,26 @@ function game(id) {
     ...(id === 970102 ? { name: 'Night Crossing', slug: 'night-crossing', game_type: { type: 'Mod' }, parent_game: 970017 } : {}),
     ...(id === 970014 ? { ports: [971301] } : {}),
     platforms: [platform],
+    ...(products.length ? { external_games: products } : {}),
+    ...(id === 972120 ? {
+      // Exercise platform evidence without inventing purchase links for Xbox and Nintendo.
+      // All product IDs and URLs in this fixture are synthetic.
+      platforms: [platform, { id: 167, name: 'PlayStation 5' },
+        { id: 508, name: 'Nintendo Switch 2' }, { id: 169, name: 'Xbox Series X|S' }],
+      external_games: [
+        ...products,
+        { game: id, external_game_source: { name: 'Microsoft' }, uid: '9TEST0000120', platform },
+        { game: id, external_game_source: { name: 'Google Play' }, uid: 'org.example.peak' },
+      ],
+      websites: [
+        { url: 'https://store.playstation.com/en-us/concept/10000120' },
+        { url: 'https://www.gog.com/game/peak_provider' },
+      ],
+    } : {}),
+    ...(supplementalTitles.has(id) && id !== 972120 ? {
+      platforms: [platform, { id: 130, name: 'Nintendo Switch' }],
+      websites: [{ url: 'https://www.nintendo.com/us/store/products/fixture-' + id + '-switch/' }],
+    } : {}),
     ...(id === 970007 || id === 970008 ? {
       // One explicit platform has no product link. Other sellers provide only a product ID.
       platforms: [platform, { id: 130, name: 'Nintendo Switch' }, { id: 14, name: 'Mac' }],
@@ -84,6 +139,7 @@ export async function serveIgdb(request, response, url, { json, form, observatio
     query += chunk;
     if (query.length > 8192) return json(response, { error: 'query_too_long' }, 413);
   }
+  if (url.pathname === '/v4/external_games') return steamMatches(query, response, json, observations);
   if (url.pathname === '/v4/multiquery') {
     observations.push({ kind: 'igdb-search' });
     if (query.includes('where version_parent = 970014;') && query.includes('where id = (971301);')) {
@@ -103,10 +159,12 @@ export async function serveIgdb(request, response, url, { json, form, observatio
       ]);
     }
     const matches = query.includes('search "Polaris";');
+    const search = query.match(/search "([^"]+)";/)?.[1]?.toLowerCase();
+    const supplemental = [...supplementalTitles].filter(([, title]) => search && title.toLowerCase().startsWith(search));
     return json(response, [
       { name: 'editions', result: matches ? [game(970101)] : [] },
       { name: 'other', result: query.includes('search "Night Crossing";') ? [game(970102)] : [] },
-      { name: 'main', result: matches ? [game(970100)] : [] },
+      { name: 'main', result: matches ? [game(970100)] : supplemental.map(([id]) => game(id)) },
     ]);
   }
   const match = query.match(/^fields ([\w.,]+); where id = (\d+|\(\d+(?:,\d+)*\)); limit (1|20|200);$/);
@@ -117,9 +175,19 @@ export async function serveIgdb(request, response, url, { json, form, observatio
   observations.push({ kind: 'igdb-games', ids, fields });
   // The last edition is listed in batches but fails on a fresh single-title lookup.
   if (match[2] === '970020') return json(response, { error: 'fixture_unavailable' }, 503);
-  const titles = ids.filter(id => (id >= 970000 && id <= 970020) || id === 970100 || id === 970101 || id === 970102);
+  const titles = ids.filter(id => (id >= 970000 && id <= 970020) || id === 970100 || id === 970101 || id === 970102 ||
+    supplementalTitles.has(id));
   return json(response, titles.reverse().map(id => {
     const data = game(id);
+    // The second storefront read moved this product to a different Steam
+    // app. A later refresh fixes the listing, without any admin changes.
+    if (id === 972108 && fields.includes('external_games.uid') &&
+        observations.filter(row => row.kind === 'igdb-games' && row.ids.includes(id) &&
+          row.fields.includes('external_games.uid')).length === 2) {
+      data.external_games = [{ ...data.external_games[0], uid: '999999', url: 'https://store.steampowered.com/app/999999' }];
+      data.platforms = [{ id: 34, name: 'Android' }];
+      data.websites = [];
+    }
     return Object.fromEntries(Object.entries(data).filter(([key]) =>
       fields.some(field => field === key || field.startsWith(key + '.'))));
   }));

@@ -493,7 +493,17 @@ test.describe('Every registered HTTP endpoint', () => {
           participants: [firstSteamId, secondSteamId], mods: 'only',
         });
         expect(modded.games.find(game => game.id === alpha.id))
-          .toMatchObject({ mode: { edition: 'Fixture Alpine (Steam 201)' } });
+          .toMatchObject({ editionId: alias.id, mode: { edition: 'Fixture Alpine (Steam 201)' } });
+        const plan = { players: [firstSteamId, secondSteamId], size: 2, mods: 'only', checkPicks: [alpha.id] };
+        const planned = await post('member', '/api/party/plan', plan);
+        const match = { id: alpha.id, editionId: alias.id };
+        expect(planned.items.find(item => item.id === alpha.id)).toMatchObject(match);
+        expect(planned.checkedPicks).toMatchObject([match]);
+        const shortlist = '/api/party/shortlists';
+        await call('member', 'POST', shortlist, 409, { body: { plan, games: [alias.id] } });
+        const shared = await post('member', shortlist, { plan, games: [alpha.id] });
+        expect(shared.items).toMatchObject([{ gameId: alias.id, name: alpha.name }]);
+        expect(await get('bot', shortlist)).toEqual(shared);
         await writeFile('/artifacts/merged-contracts.json', JSON.stringify({ selected, modded }));
         const revision = secondary.editRevision;
         const body = { expectedRevision: revision, partyPlay: secondary.partyPlay };
@@ -504,6 +514,8 @@ test.describe('Every registered HTTP endpoint', () => {
           partyPlay: { solo: true, singleCopy: false } } });
         await call('admin', 'POST', settings, 409, { path, body: { ...body, expectedRootId: alpha.id } });
         expect((await matches('only')).some(game => game.id === alpha.id)).toBeFalsy();
+        await call('member', 'POST', shortlist, 409, { body: { plan, games: [alpha.id] } });
+        expect(await get('member', shortlist)).toEqual(shared);
         await call('admin', 'POST', '/api/Games/undo-merge', 409, { body: { ...undo, expectedRevision: history.revision + 1 } });
       } finally {
         await call('admin', 'POST', '/api/Games/undo-merge', 204, { body: undo });

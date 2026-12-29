@@ -83,7 +83,8 @@ test('Steam overrides survive refresh, invalid image replacements are atomic, an
     expect(partial.edition).toMatchObject({ name: data.name, shortDescription: 'Metadata from the Steam fixture.' });
     expect(partial.manualFields).not.toContain('shortDescription');
     expect(partial.manualFields).toContain('name');
-    await write(id, { expectedRevision: partial.edition.editRevision, restoreFields: ['name', 'headerImage', 'genres'], portrait: { action: 'remove' } });
+    await write(id, { expectedRevision: partial.edition.editRevision,
+      restoreFields: ['name', 'headerImage', 'genres', 'releaseDate'], portrait: { action: 'remove' } });
     const restored = await read(api + '/' + app);
     expect(restored).toMatchObject({ name: 'Aurora Editor Deluxe', headerImage: refreshed.defaults.headerImage,
       genres: [{ description: 'Action' }], website: data.website });
@@ -91,6 +92,19 @@ test('Steam overrides survive refresh, invalid image replacements are atomic, an
     expect(restored).not.toHaveProperty('providerDefaults');
     expect((await page.request.get(saved.edition.headerImage)).status()).toBe(404);
     expect((await page.request.get(saved.edition.portraitImage)).status()).toBe(404);
+
+    // Steam dates aren't necessarily ISO. Only the flag is being changed here.
+    await page.goto('/games/' + id);
+    await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
+    const panel = page.getByRole('region', { name: 'Edit Game Details' });
+    await panel.getByText('Descriptions, Credits & Tags', { exact: true }).click();
+    await expect(panel.getByLabel('Release Date', { exact: true })).toHaveValue('Nov 16, 2004');
+    await panel.getByRole('checkbox', { name: 'Coming Soon' }).check();
+    await panel.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(panel).toBeHidden();
+    const flagged = await draft(id);
+    expect(flagged.edition.releaseDate).toEqual({ date: 'Nov 16, 2004', comingSoon: true });
+    expect(flagged.defaults.releaseDate).toEqual({ date: 'Nov 16, 2004', comingSoon: false });
   } finally {
     await remove(api + '/' + app);
   }

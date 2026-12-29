@@ -255,11 +255,13 @@ function steamLibrary(response, url) {
   return json(response, { response: { game_count: games.length, games } });
 }
 
+const igdbSteamGames = process.env.E2E_IGDB ? { 780107: 'Coastal Courier', 780108: 'Fixture Crossing', 780120: 'PEAK' } : {};
 const gameNames = {
   200: 'Fixture Alpha', 201: 'Fixture Alpine', 202: 'Fixture Free',
   203: 'Fixture Unpriced', 205: 'Fixture Blocklisted', 206: 'Fixture Imported',
   780101: 'ZZ Pending Metadata First', 780102: 'ZZ Pending Metadata Second',
   550: 'Left 4 Dead 2', 780105: 'Aurora Editor Deluxe', 780106: 'Member Racer',
+  ...igdbSteamGames,
 };
 
 function steamStore(response, url) {
@@ -289,7 +291,7 @@ function steamStore(response, url) {
     };
     if (filter) return [id, { success: true, data: priced ? { price_overview: price } : [] }];
     const data = {
-      ...(id === 550 || id === 780105 || id === 780106 ? { type: 'game' } : {}),
+      ...(id === 550 || id === 780105 || id === 780106 || igdbSteamGames[id] ? { type: 'game' } : {}),
       steam_appid: id, name: gameNames[id], header_image: 'https://app.nerdhub.test:8443/TheNerdsStill.png',
       short_description: 'Metadata from the Steam fixture.',
       is_free: id === 202, platforms: { windows: true, linux: id === 200 },
@@ -298,6 +300,7 @@ function steamStore(response, url) {
       metacritic: { score: id === 200 ? 94 : 65 },
     };
     if (priced) data.price_overview = price;
+    if (id === 780105) data.release_date = { date: 'Nov 16, 2004', coming_soon: false };
     if (id === 200) {
       data.short_description = 'A cooperative &quot;hide &amp; seek&quot; game.';
       data.detailed_description = '<p>Fixture campaign overview</p>';
