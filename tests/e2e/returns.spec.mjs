@@ -46,21 +46,34 @@ for (const change of ['sign-out', 'another login', 'an unavailable session check
     page.on('request', request => {
       if (request.method() === 'POST' && request.url().includes('/api/party/')) posts.push(request.url());
     });
+    let release;
     if (other) await page.context().addCookies(other);
     else if (change === 'sign-out') {
       await expect(await page.request.post('/api/session/logout', {
         headers: { 'X-CSRF-TOKEN': token },
       })).toBeOK();
-    } else await page.route('**/api/session', route => route.fulfill({ status: 503 }));
-
-    const checked = page.waitForResponse('**/api/session');
-    const reloaded = other && page.waitForEvent('load');
-    await page.goBack();
-    await checked;
-    if (change === 'sign-out') {
-      await expect(page.getByRole('heading', { name: 'Sign In to Continue' })).toBeVisible();
     } else {
-      if (reloaded) await reloaded;
+      const held = new Promise(resolve => { release = resolve; });
+      await page.route('**/api/session', async route => {
+        await held;
+        await route.fulfill({ status: 503 });
+      });
+    }
+
+    const checking = page.waitForRequest('**/api/session');
+    const reloaded = page.waitForEvent('load');
+    const back = page.goBack();
+    await checking;
+    if (release) {
+      try { await expect(page.locator('.planner')).toHaveCount(0); }
+      finally { release(); }
+    }
+    await Promise.all([back, reloaded]);
+    if (!other) {
+      await expect(page.getByRole('heading', { name: 'Sign In to Continue' })).toBeVisible();
+      if (release) await expect(page.getByText('Sign-in is unavailable.')).toBeVisible();
+      await expect(page.locator('.planner')).toHaveCount(0);
+    } else {
       await expect(page.getByLabel('First fixture player')).not.toBeChecked();
       await expect(page.getByText('Players (0)')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Remove Fixture Alpha' })).toHaveCount(0);
