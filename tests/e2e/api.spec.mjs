@@ -1073,17 +1073,31 @@ test.describe('Every registered HTTP endpoint', () => {
         steamId: firstSteamId, discordId: null,
         steamAccounts: [{ steamId: firstSteamId }, { steamId: alternate }],
       });
-      // A verified alternate adds the primary exactly once, without claiming any other account.
-      expect((await get(owner, '/api/Games/submissions')).linked).toBe(true);
+      // A verified alternate adds an editable link to the primary, never an imported copy.
+      const preview = await get(owner, '/api/Games/submissions');
+      expect(preview).toMatchObject({ linked: true, ownerRevision: expect.any(String) });
       expect((await get(other, '/api/Games/submissions')).linked).toBe(false);
-      const submitted = await (await call(owner, 'POST', '/api/Games/submissions', 201, {
-        multipart: { Name: 'Verified Player Submission', Platform: 'Arcade', AddMe: 'true' },
-      })).json();
-      try {
-        expect(await get(owner, '/api/Games/by-id/{id}', { path: { id: submitted.id } })).toMatchObject({
-          ownerCount: 1, ownedBy: { steamId: [firstSteamId] },
-        });
-      } finally { await call('admin', 'DELETE', '/api/Games/by-id/{id}', 204, { path: { id: submitted.id } }); }
+      const confirmed = { AddMe: 'true', ExpectedOwner: preview.ownerRevision };
+      for (const game of [{ Name: 'Verified Player Submission', Platform: 'Arcade' }, { AppId: '780106' }]) {
+        const submitted = await (await call(owner, 'POST', '/api/Games/submissions', 201, {
+          multipart: { ...game, ...confirmed },
+        })).json();
+        const path = { id: submitted.id };
+        const detail = '/api/Games/by-id/{id}';
+        try {
+          const saved = await get(owner, detail, { path });
+          expect(saved).toMatchObject({
+            ownerCount: 1, ownedBy: { steamId: [firstSteamId] },
+            ownerLinks: [{ steamId: firstSteamId, platform: game.Platform ?? 'Steam' }],
+          });
+          await call('admin', 'POST', detail + '/details', 204,
+            { path, body: { expectedRevision: saved.editRevision, ownerLinks: [] } });
+          expect((await get(owner, detail, { path })).ownerCount).toBe(0);
+        } finally {
+          if (game.AppId) await call('admin', 'DELETE', '/api/Games/{appid}', 204, { path: { appid: 780106 } });
+          else await call('admin', 'DELETE', detail, 204, { path });
+        }
+      }
       expect((await row(other)).links[0].blocked).toContain('Another member');
       expect((await profile(other)).accounts).toBeUndefined();
       await change(other, 'disconnect', 'steam', alternate, 409, { confirmed: true });
@@ -1094,6 +1108,9 @@ test.describe('Every registered HTTP endpoint', () => {
       await decide(await decision(owner, 'steam', 'revoke'));
       expect((await profile(owner)).accounts).toBeUndefined();
       expect((await get(owner, '/api/Games/submissions')).linked).toBe(false);
+      await call(owner, 'POST', '/api/Games/submissions', 409, {
+        multipart: { Name: 'Stale Verified Submission', Platform: 'Arcade', ...confirmed },
+      });
       expect((await row(owner)).history[0]).toMatchObject({ action: 'revoke', actorLogin: 'fixture-admin' });
       await decide(await decision(other, 'steam'));
       await change(other, 'request', 'discord', firstDiscordId);
