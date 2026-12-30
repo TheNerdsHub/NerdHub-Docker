@@ -154,6 +154,28 @@ async function mockLibrary(page, items) {
   return requests;
 }
 
+test('a late sort keeps keyboard focus on the moved quote group', async ({ page }) => {
+  await signIn(page, 'member');
+  const items = [quoteFixture(0, 'Alex'), quoteFixture(1, 'Jo')];
+  await mockLibrary(page, items);
+  await page.goto('/quotes?q=Board+fixture');
+  const groups = page.getByRole('tabpanel').locator('.quote-group-toggle');
+  await expect(groups).toHaveText([/Alex/, /Jo/]);
+  for (const name of ['Alex', 'Jo']) {
+    const toggle = page.getByRole('tabpanel').getByRole('button', { name, exact: true });
+    await page.route('**/api/Quotes/library?*', async route => {
+      // The member tabs into the results before the new order arrives.
+      await toggle.focus();
+      await route.fulfill({ json: quoteLibrary(items.reverse()) });
+    }, { times: 1 });
+    await page.getByRole('group', { name: 'Sort Quotes' }).getByRole('button', { name: 'Person' }).click();
+    await expect(groups.last()).toContainText(name);
+    await expect(toggle).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  }
+});
+
 test('Collapse All includes every group, preserves selection and resets for a new filter', async ({ page }) => {
   await signIn(page, 'admin');
   const items = Array.from({ length: 51 }, (_, i) => quoteFixture(i, ['North', 'South', 'East'][Math.floor(i / 24)]));
