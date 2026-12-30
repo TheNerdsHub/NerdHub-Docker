@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { restrictNetwork, secondDiscordId, signIn } from './support.mjs';
+import { answerConfirmation, restrictNetwork, secondDiscordId, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
@@ -307,8 +307,15 @@ test('members can decline or confirm the archive warning and read archived quote
     const dialog = member.getByRole('dialog', { name: 'Are You Sure?' });
     const no = dialog.getByRole('button', { name: 'No', exact: true });
     await open.click();
-    await expect(dialog).toHaveAccessibleDescription('These are quotes that have been archived as they relate to former members of the friend group. They are excluded from the quote of the day functionality and are not reachable from the Discord bot');
+    const paragraphs = [
+      'These quotes were archived because they relate to former members of the friend group.',
+      'They’re excluded from Quote of the Day and can’t be accessed through the Discord bot.',
+    ];
+    await expect(dialog).toHaveAccessibleDescription(paragraphs.join(' '));
+    await expect(dialog.locator('p')).toHaveText(paragraphs);
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await expect(no).toBeFocused();
+    await expect(no).toBeInViewport();
     await dialog.screenshot({ path: '/artifacts/archive-confirmation.png' });
     await no.click();
     await expect(open).toBeFocused();
@@ -489,8 +496,8 @@ test('Select All Visible counts 133 unique submissions and restores them from a 
   const submitter = 'submitters=Second+fixture+player';
   const save = async archived => {
     const request = page.waitForRequest(req => req.url().endsWith('/api/Quotes/archive') && req.method() === 'PUT');
-    page.once('dialog', dialog => dialog.accept());
     await button(archived ? 'Archive Selected' : 'Restore Selected').click();
+    await answerConfirmation(page, 'Yes', archived ? /Archive 133 quotes/ : /Restore 133 quotes/);
     const body = (await request).postDataJSON();
     expect(body.archived).toBe(archived);
     expect(body.ids.toSorted()).toEqual(ids.toSorted());
@@ -747,17 +754,19 @@ test('admins can merge speakers, select across the full grid, archive with excep
   try {
     const button = name => page.getByRole('button', { name, exact: true });
     const panel = page.getByRole('tabpanel');
-    const dialog = page.getByRole('dialog');
-    const accept = async name => {
-      page.once('dialog', prompt => prompt.accept());
-      await button(name).click();
-    };
+    const dialog = page.getByRole('dialog', { name: 'Merge Speakers' });
     await page.goto('/quotes?q=Seed+quote');
     await button('Edit Quotes').click();
     await button('Merge Speakers').click();
     await dialog.getByLabel('Alias to Merge').selectOption('Bob');
     await dialog.getByLabel('Name to Keep').selectOption('Alice');
-    await accept('Merge Names');
+    await button('Merge Names').press('Enter');
+    await answerConfirmation(page, 'Escape', /Merge “Bob” into “Alice”/);
+    await expect(button('Merge Names')).toBeFocused();
+    await expect(dialog.getByLabel('Alias to Merge')).toHaveValue('Bob');
+    await expect(dialog.getByLabel('Name to Keep')).toHaveValue('Alice');
+    await button('Merge Names').click();
+    await answerConfirmation(page, 'Yes', /Merge “Bob” into “Alice”/);
     await expect(dialog.getByText('Merged Bob into Alice.')).toBeVisible();
     await expect(button('Close')).toBeEnabled();
     await button('Close').click();
@@ -769,21 +778,24 @@ test('admins can merge speakers, select across the full grid, archive with excep
     await expect(exception).toBeChecked();
     await exception.uncheck();
     await expect(page.getByText((ids.length - 1) + ' selected', { exact: true })).toBeVisible();
-    await accept('Archive Selected');
+    await button('Archive Selected').click();
+    await answerConfirmation(page, 'Yes', /Archive \d+ quotes.*Signed-in members.*Quote of the Day/);
     await expect(page.getByText('Archived ' + (ids.length - 1) + ' quotes.')).toBeVisible();
     await expect(panel.locator('article')).toHaveCount(1);
     await page.getByRole('button', { name: 'Archived Quotes' }).click();
-    await page.getByRole('dialog', { name: 'Are You Sure?' }).getByRole('button', { name: 'Yes' }).click();
+    await answerConfirmation(page, 'Yes', /former\s+members/);
     await expect(panel.getByRole('heading', { name: 'Alice' })).toBeVisible();
     await expect(panel.getByRole('link', { name: 'Permalink' }).first()).toHaveAttribute('href', /archived=true&quote=/);
     await button('Edit Quotes').click();
     await page.getByLabel('Select All Quotes by Person').selectOption('Alice');
     await expect(page.getByText((ids.length - 1) + ' selected', { exact: true })).toBeVisible();
-    await accept('Restore Selected');
+    await button('Restore Selected').click();
+    await answerConfirmation(page, 'Yes', /Restore \d+ quotes.*Quote of the Day/);
     await expect(page.getByText('Restored ' + (ids.length - 1) + ' quotes.')).toBeVisible();
     await expect(panel.locator('article')).toHaveCount(0);
     await button('Merge Speakers').click();
-    await accept('Undo Merge for Bob');
+    await button('Undo Merge for Bob').click();
+    await answerConfirmation(page, 'Yes', /Undo the merge for “Bob”/);
     await expect(dialog.getByText('Restored Bob as a separate speaker.')).toBeVisible();
     await button('Close').click();
     await page.getByRole('link', { name: 'Active Quotes' }).click();

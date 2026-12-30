@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { restrictNetwork, signIn } from './support.mjs';
+import { answerConfirmation, restrictNetwork, signIn } from './support.mjs';
 
 const game = {
   id: '891b00000000000000000001', name: 'Glass Forest', appid: null, ownerCount: 0, editRevision: 3,
@@ -83,6 +83,23 @@ test('refresh all, missing, or a selected edition from the registry and review t
   await expect(page.getByText('Added GOG', { exact: false })).toBeVisible();
 });
 
+test('run history requests cancellation only after confirmation', async ({ page }) => {
+  const run = { operationId: 'refresh1', kind: 'Availability', queuedAt: new Date().toISOString(),
+    progress: { phase: 'Running', progress: 30, message: 'Checking stores' } };
+  await page.route('**/api/update-jobs?*', route => route.fulfill({ json: [run] }));
+  await page.route('**/api/update-jobs/refresh1/cancel', route => {
+    run.cancelRequestedAt = new Date().toISOString();
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto('/admin?section=maintenance&tool=runs');
+  await button(page, 'Cancel Run').click();
+  await answerConfirmation(page, 'No', /Stop this run/);
+  expect(run.cancelRequestedAt).toBeUndefined();
+  await button(page, 'Cancel Run').click();
+  await answerConfirmation(page, 'Yes', /Stop this run/);
+  await expect(button(page, 'Stopping…')).toBeDisabled();
+});
+
 test('a clean refresh reopens Store Links on the selected edition with the new links and completed report', async ({ page }) => {
   const sent = await jobs(page);
   await page.route('**/api/Games/by-id/' + game.id, route => route.fulfill({ json: { ...game, editions: [game, port] } }));
@@ -155,4 +172,7 @@ test('schedules keep the exact selected edition and clear it when scope changes'
   await button(page, 'Save Changes').click();
   await expect(page.getByText('Schedule updated.')).toBeVisible();
   expect(saved.task).toEqual({ kind: 'metadata' });
+  await button(page, 'Delete').click();
+  await answerConfirmation(page, 'No', /Delete the schedule for game detail refresh/);
+  await expect(button(page, 'Edit')).toBeEnabled();
 });

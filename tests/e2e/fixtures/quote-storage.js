@@ -27,7 +27,10 @@
   assert.deepStrictEqual(other.quoteText, original);
   assert(!other.speakerHistory && !other.speakerRevision);
   assert(!archive.getCollection('speaker-aliases').findOne({ 'rules.source': 'Storage Alias' }));
-  print('Verified stored speakers, dialogue, actor and history after alias undo and Discord reimport.');
+  const book = archive.getCollection('speaker-aliases').findOne({ _id: 'speakers' });
+  const group = book.groups.find(item => item.name === 'Storage Group');
+  assert.deepStrictEqual(EJSON.stringify(group.members), '["Storage Alias","Jo"]');
+  print('Verified stored speakers, groups, dialogue, actor and history after alias undo and Discord reimport.');
 
   const run = { guildId: '200000000000000593', submitter: 'Bulk logger', discordUserId: '100000000000000593' };
   const originalText = 'Me: "Again?"\nCharlie: "Yes, Me!"';

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { app, botToken, client, firstDiscordId, restrictNetwork, signIn } from './support.mjs';
+import { answerConfirmation, app, botToken, client, firstDiscordId, restrictNetwork, signIn } from './support.mjs';
 
 const path = '/api/wishlist-deals/alerts';
 const connections = '/api/profile/connections';
@@ -161,6 +161,8 @@ test('Discord DMs require an approved link, respect opt-out and only deliver fre
     });
     await page.reload();
     await expect(apply).toBeDisabled();
+    await page.getByRole('button', { name: 'Use Current Region' }).click();
+    await answerConfirmation(page, 'No', /Clear your existing targets to switch currencies/);
     await page.getByRole('button', { name: 'Turn Off Discord DMs' }).click();
     await expect(page.getByText(/Your price targets are unchanged/)).toBeVisible();
     expect((await read()).settings).toMatchObject({ discordDm: false, currency: 'USD', targets });

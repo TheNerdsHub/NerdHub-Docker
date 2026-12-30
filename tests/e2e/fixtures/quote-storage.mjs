@@ -22,14 +22,25 @@ try {
   const quote = await capture(original, 201);
   await capture({ ...original, messageId: '300000000000000586',
     quotedPersons: ['Alex', 'Storage Alias', 'Storage Target'] }, 201);
+  const directory = '/api/Quotes/speakers';
+  const group = await page.request.put(directory + '/groups', { headers, data: {
+    name: 'Storage Group', members: ['Storage Alias', 'Jo'],
+    revision: (await (await page.request.get(directory)).json()).revision,
+  } });
+  await expect(group).toBeOK();
+  const { id: groupId } = await group.json();
+  const groupMembers = async () => {
+    const { groups } = await (await page.request.get(directory)).json();
+    return groups.find(entry => entry.id === groupId).members;
+  };
   const merge = async target => {
-    const path = '/api/Quotes/speakers';
-    const { revision } = await (await page.request.get(path)).json();
-    await expect(await page.request.put(path, {
+    const { revision } = await (await page.request.get(directory)).json();
+    await expect(await page.request.put(directory, {
       headers, data: { revision, source: 'Storage Alias', target },
     })).toBeOK();
   };
   await merge('Storage Target');
+  expect(await groupMembers()).toEqual(['Storage Target', 'Jo']);
   const path = '/api/Quotes/' + quote.id + '/speakers';
   const { revision, aliasRevision } = await (await page.request.get(path)).json();
   const preview = await page.request.post(path + '/preview', { headers, data: {
@@ -41,6 +52,7 @@ try {
     headers, data: { revision, token: (await preview.json()).token },
   })).toBeOK();
   await merge(null);
+  expect(await groupMembers()).toEqual(['Storage Alias', 'Jo']);
   const duplicate = await capture(original, 200);
   // BSON timestamps round-trip at millisecond precision.
   expect({ ...duplicate, ingestedAt: Date.parse(duplicate.ingestedAt) }).toEqual({

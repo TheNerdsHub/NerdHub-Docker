@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { botToken, coverPng, firstSteamId, restrictNetwork, secondSteamId, signIn } from './support.mjs';
+import { answerConfirmation, botToken, coverPng, firstSteamId, restrictNetwork, secondSteamId, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
@@ -224,17 +224,22 @@ test('editing a merged sibling requires its current root, and undo keeps both ed
       await expect(selection).toHaveValue(left.id);
       await expect(title).toHaveValue(change.name);
       await title.fill('Unsaved sibling');
-      page.once('dialog', dialog => dialog.dismiss());
       await selection.selectOption(right.id);
+      await answerConfirmation(page, 'No', /Discard the unsaved changes to this edition/);
       await expect(selection).toHaveValue(left.id);
       await expect(title).toHaveValue('Unsaved sibling');
-      page.once('dialog', dialog => dialog.accept());
       await selection.selectOption(right.id);
+      await answerConfirmation(page, 'Yes', /Discard the unsaved changes to this edition/);
       await expect(title).toHaveValue(right.name);
       await selection.selectOption(left.id);
       await expect(title).toHaveValue(change.name);
+      await title.fill('Unsaved before Party Play');
       await form.getByText('Related Settings', { exact: true }).click();
       await form.getByRole('button', { name: 'Edit Party Play' }).click();
+      await answerConfirmation(page, 'No', /Discard the draft and open Party Play settings/);
+      await expect(title).toHaveValue('Unsaved before Party Play');
+      await form.getByRole('button', { name: 'Edit Party Play' }).click();
+      await answerConfirmation(page, 'Yes', /Discard the draft and open Party Play settings/);
       await expect(page.getByLabel('Edition to Review')).toHaveValue(left.id);
     } finally {
       const history = await read(api + '/merge-history');
@@ -262,11 +267,12 @@ test('keyboard editing protects a draft on toggle and returns focus after cancel
     await edit.press('Enter');
     await expect(form.locator('details[open] > summary')).toHaveText(['Basic Information']);
     await title.fill('Unsaved title');
-    page.once('dialog', dialog => dialog.dismiss());
     await edit.press('Space');
+    await answerConfirmation(page, 'Escape', /Discard the unsaved changes to this edition/);
+    await expect(edit).toBeFocused();
     await expect(title).toHaveValue('Unsaved title');
-    page.once('dialog', dialog => dialog.accept());
     await edit.press('Space');
+    await answerConfirmation(page, 'Yes', /Discard the unsaved changes to this edition/);
     await expect(form).toHaveCount(0);
     await expect(edit).toBeFocused();
 

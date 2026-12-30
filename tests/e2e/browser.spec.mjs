@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { app, appVersion, firstSteamId, production, restrictNetwork, signIn } from './support.mjs';
+import { answerConfirmation, app, appVersion, firstSteamId, production, restrictNetwork, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
@@ -157,7 +157,7 @@ test('without OIDC the admin console, quote archive and bracket deletion work wi
   await page.keyboard.press('Escape');
   await expect(page.getByTitle('Delete Quote')).toHaveCount(0);
   await page.getByRole('button', { name: 'Archived Quotes' }).click();
-  await page.getByRole('dialog', { name: 'Are You Sure?' }).getByRole('button', { name: 'Yes' }).click();
+  await answerConfirmation(page, 'Yes', /former\s+members/);
   await expect(page.getByText(/Sign-in is off.*Everyone with access/)).toBeVisible();
   await page.getByRole('button', { name: 'Games Menu' }).click();
   await page.getByRole('link', { name: 'Brackets', exact: true }).click();
@@ -166,8 +166,8 @@ test('without OIDC the admin console, quote archive and bracket deletion work wi
   await page.getByRole('button', { name: 'Save Template' }).click();
   const remove = page.getByRole('button', { name: 'Delete Template Open Draw' });
   await expect(remove).toBeVisible();
-  page.once('dialog', dialog => dialog.accept());
   await remove.click();
+  await answerConfirmation(page, 'Yes', /Delete the template “Open Draw”/);
   await expect(remove).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Reusable Templates' })).toBeVisible();
@@ -257,11 +257,14 @@ test('admin signs in, deletes a quote, and can follow a pricing update', async (
     await expect(removeQuote).toHaveCount(1);
     if (name !== 'Grid') await page.getByRole('button', { name: 'Done Editing' }).click();
   }
+  await removeQuote.press('Enter');
+  await answerConfirmation(page, 'Escape', /Delete this quote/);
+  await expect(removeQuote).toBeFocused();
   const { id } = await created.json();
   const deletion = page.waitForResponse(response =>
     response.request().method() === 'DELETE' && new URL(response.url()).pathname === `/api/Quotes/${id}`);
-  page.once('dialog', dialog => dialog.accept());
   await removeQuote.click();
+  await answerConfirmation(page, 'Yes', /Delete this quote/);
   expect((await deletion).status()).toBe(204);
   await expect(quote).toHaveCount(0);
 

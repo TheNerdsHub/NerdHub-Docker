@@ -44,6 +44,15 @@ test('members can preview, find, and withdraw a shared handle', async ({ browser
     await save.click();
     await expect(edit).toBeVisible();
 
+    const names = page.locator('.identity .names');
+    await expect(names.getByRole('heading')).toHaveText('Shared fixture');
+    await expect(names.getByText('fixture-member', { exact: true })).toBeVisible();
+    expect(await names.evaluate(row => {
+      const [display, username] = row.children;
+      return parseFloat(getComputedStyle(display).fontSize) > parseFloat(getComputedStyle(username).fontSize);
+    })).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThan(2);
+
     await viewer.getByRole('button', { name: 'Find Members' }).click();
     await expect(directory).toBeVisible();
     await directory.getByRole('searchbox').fill('SHARED FIXTURE');

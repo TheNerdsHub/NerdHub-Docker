@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { app, coverPng, firstSteamId, secondSteamId, restrictNetwork, signIn } from './support.mjs';
+import { answerConfirmation, app, coverPng, firstSteamId, secondSteamId, restrictNetwork, signIn } from './support.mjs';
 
 test.use({ timezoneId: 'UTC' });
 test.beforeEach(async ({ context }) => restrictNetwork(context));
@@ -95,11 +95,11 @@ test('metadata review blacklists an exact Playnite entry and advances to the nex
     removedId = (await entries()).find(game => game.name === title).id;
     await page.goto('/admin?tool=matches');
     await page.getByRole('button', { name: `Review Game for ${title}` }).click();
-    page.once('dialog', dialog => dialog.dismiss());
     await page.getByRole('button', { name: 'Blacklist and Delete', exact: true }).click();
+    await answerConfirmation(page, 'No', /Blacklist and permanently delete “A Metadata Review Blacklist Fixture”/);
     await expect(page.getByRole('heading', { name: `Match ${title}` })).toBeVisible();
-    page.once('dialog', dialog => dialog.accept());
     await page.getByRole('button', { name: 'Blacklist and Delete', exact: true }).click();
+    await answerConfirmation(page, 'Yes', /Blacklist and permanently delete “A Metadata Review Blacklist Fixture”/);
     await expect(page.getByRole('heading', { name: `Match ${next}` })).toBeVisible();
     await page.getByRole('link', { name: 'Blacklist', exact: true }).click();
     await expect(page.getByRole('heading', { name: /Non-Steam Blacklist/ })).toHaveCount(0);
@@ -110,8 +110,8 @@ test('metadata review blacklists an exact Playnite entry and advances to the nex
     expect(await importRows('A Renamed Review Fixture,gog,metadata-review-id\n'))
       .toMatchObject({ imported: 0, blockedManualRows: 1 });
     expect((await entries()).some(game => game.name === next)).toBe(true);
-    page.once('dialog', dialog => dialog.accept());
     await page.getByRole('button', { name: `Remove ${title} from Non-Steam Blacklist` }).click();
+    await answerConfirmation(page, 'Yes', /Allow “A Metadata Review Blacklist Fixture” to be added again/);
     await expect(page.getByRole('button', { name: `Remove ${title} from Non-Steam Blacklist` })).toHaveCount(0);
     expect(await importRows(`${title},GOG,metadata-review-id\n`)).toMatchObject({ imported: 1 });
   } finally {
@@ -206,6 +206,8 @@ test('Steam review pre-fills the title and links only the confirmed match', asyn
   await expect(page.getByRole('heading', { name: 'Match Offline Racer', exact: true })).toBeVisible();
   await expect(page.getByLabel('Steam Title')).toHaveValue('Offline Racer');
   await expect(page.getByText('App 81 · Exact title')).toBeVisible();
+  await page.getByRole('button', { name: 'Merge with Offline Racer 2' }).click();
+  await answerConfirmation(page, 'No', /Merge “Offline Racer” into the existing Steam entry “Offline Racer 2”/);
   const linked = page.waitForResponse(response => response.url().endsWith(`/${first}/steam`) && response.request().method() === 'POST');
   await page.getByRole('button', { name: 'Link Steam Match Offline Racer', exact: true }).click();
   expect((await linked).status()).toBe(204);
@@ -216,12 +218,16 @@ test('Steam review pre-fills the title and links only the confirmed match', asyn
 test('mobile navigation opens the filter sheet, restores filters, and toggles theme', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
+  await signIn(page, 'member');
+  await page.goto('/profile');
+  await page.getByRole('checkbox', { name: 'Show Theme Switch in Navigation' }).check();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThan(2);
   const openNav = page.getByRole('button', { name: 'Open Navigation' });
+  const nav = page.locator('#site-nav');
   await openNav.click();
-  await page.getByRole('button', { name: 'Use Light Theme' }).click();
+  await nav.getByRole('button', { name: 'Use Light Theme' }).click();
   await expect(page.locator('html')).toHaveClass(/light/);
-  await page.getByRole('button', { name: 'Use Dark Theme' }).click();
+  await nav.getByRole('button', { name: 'Use Dark Theme' }).click();
   await expect(page.locator('html')).not.toHaveClass(/light/);
   await page.getByRole('link', { name: 'Games', exact: true }).click();
   await expect(openNav).toHaveAttribute('aria-expanded', 'false');
@@ -240,12 +246,13 @@ test('mobile navigation opens the filter sheet, restores filters, and toggles th
   await sheet.getByRole('button', { name: 'On Sale' }).click();
   await sheet.getByRole('button', { name: '2+ Owners' }).click();
   await sheet.getByRole('button', { name: 'Close' }).click();
-  const fixture = page.locator('main a[href="/games/200"]');
+  const results = page.getByRole('region', { name: 'Game Results' });
+  const fixture = results.locator('a[href="/games/200"]');
   await expect(fixture).toBeVisible();
-  await expect(page.locator('main a[href^="/games/"]')).toHaveCount(1);
+  await expect(results.getByRole('article')).toHaveCount(1);
   await page.reload();
   await expect(fixture).toBeVisible();
-  await expect(page.locator('main a[href^="/games/"]')).toHaveCount(1);
+  await expect(results.getByRole('article')).toHaveCount(1);
 });
 
 test('game details show requirements, storefront links and expandable playtime, and owner links filter the library', async ({ page }) => {
@@ -510,11 +517,11 @@ test('admins can select only explicit Steam lookup failures for bulk blacklistin
   await expect(page.getByRole('link', { name: 'SteamDB for App ID 780003' }))
     .toHaveAttribute('href', 'https://steamdb.info/app/780003/');
   const remove = page.getByRole('button', { name: 'Remove App ID 780003 from Blacklist' });
-  page.once('dialog', dialog => dialog.dismiss());
   await remove.click();
+  await answerConfirmation(page, 'No', /Remove App ID 780003 from the blacklist/);
   await expect(remove).toBeVisible();
-  page.once('dialog', dialog => dialog.accept());
   await remove.click();
+  await answerConfirmation(page, 'Yes', /Remove App ID 780003 from the blacklist/);
   await expect(page.getByText('App ID 780003 is no longer blacklisted.')).toBeVisible();
   await expect(remove).toHaveCount(0);
   await page.goto('/admin?section=accounts');
@@ -537,16 +544,16 @@ test('blacklist search offers exact manual additions with confirmation', async (
   await expect(page.getByRole('button', { name: 'Remove App ID 205 from Blacklist' })).toBeVisible();
   await search.fill('834450');
   await expect(page.getByRole('link', { name: 'SteamDB for App ID 834450' })).toBeVisible();
-  page.once('dialog', dialog => dialog.dismiss());
   await add.click();
+  await answerConfirmation(page, 'No', /Add App ID 834450 to the blacklist/);
   await expect(add).toBeVisible();
-  page.once('dialog', dialog => dialog.accept());
   await add.click();
+  await answerConfirmation(page, 'Yes', /Add App ID 834450 to the blacklist/);
   const remove = page.getByRole('button', { name: 'Remove App ID 834450 from Blacklist' });
   await expect(remove).toBeVisible();
   await expect(add).toHaveCount(0);
-  page.once('dialog', dialog => dialog.accept());
   await remove.click();
+  await answerConfirmation(page, 'Yes', /Remove App ID 834450 from the blacklist/);
   await expect(add).toBeVisible();
 });
 
@@ -678,6 +685,33 @@ test('adding a second store to a Steam owner keeps the original copy and total p
   }
 });
 
+test('correcting a semifinal keeps the champion until the administrator confirms', async ({ page }) => {
+  const headers = { 'X-CSRF-TOKEN': await signIn(page, 'admin') };
+  const created = await page.request.post('/api/brackets', { headers, data: {
+    name: 'Correction fixture', size: 4, teams: ['A', 'B', 'C', 'D'], rounds: ['Semis', 'Final'],
+  } });
+  await expect(created).toBeOK();
+  const { id } = await created.json();
+  try {
+    await page.goto('/brackets/' + id);
+    const winner = number => page.getByLabel('Winner for Match ' + number);
+    for (const [number, team] of [[1, 'A'], [2, 'C'], [3, 'A']]) {
+      await winner(number).selectOption(team);
+      await expect(winner(number)).toHaveValue(team);
+    }
+    await winner(1).selectOption('B');
+    await answerConfirmation(page, 'No', /clear match 3/);
+    await expect(winner(1)).toHaveValue('A');
+    await expect(winner(3)).toHaveValue('A');
+    await winner(1).selectOption('B');
+    await answerConfirmation(page, 'Yes', /clear match 3/);
+    await expect(winner(1)).toHaveValue('B');
+    await expect(winner(3)).toHaveValue('');
+  } finally {
+    await page.request.delete('/api/brackets/' + id, { headers });
+  }
+});
+
 test('brackets allow confirmed deletion of saved templates and masters and keep presets', async ({ page, browser }) => {
   await signIn(page, 'admin');
   await page.goto('/brackets');
@@ -708,15 +742,15 @@ test('brackets allow confirmed deletion of saved templates and masters and keep 
   const master = page.getByRole('link', { name: /Weekend Final/ });
   const removeTemplate = page.getByRole('button', { name: 'Delete Template Weekend Draw' });
   const removeMaster = page.getByRole('button', { name: 'Delete Bracket Weekend Final' });
-  page.once('dialog', dialog => dialog.dismiss());
   await removeMaster.click();
+  await answerConfirmation(page, 'No', /Delete “Weekend Final” and all its results and player picks/);
   await expect(master).toBeVisible();
-  page.once('dialog', dialog => dialog.accept());
   await removeTemplate.click();
+  await answerConfirmation(page, 'Yes', /Delete the template “Weekend Draw”/);
   await expect(removeTemplate).toHaveCount(0);
   await expect(master).toBeVisible();
-  page.once('dialog', dialog => dialog.accept());
   await removeMaster.click();
+  await answerConfirmation(page, 'Yes', /Delete “Weekend Final” and all its results and player picks/);
   await expect(master).toHaveCount(0);
   await member.getByRole('button', { name: 'Refresh', exact: true }).click();
   await expect(member.getByRole('alert')).toHaveText('Bracket not found.');

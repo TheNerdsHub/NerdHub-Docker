@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { restrictNetwork, signIn } from './support.mjs';
+import { answerConfirmation, restrictNetwork, signIn } from './support.mjs';
 
 const sizes = [
   [320, 568, 1], [390, 844, 1], [600, 900, 2], [768, 1024, 2], [820, 1180, 2],
@@ -339,6 +339,9 @@ test('wishlist comparisons and price alerts work on a phone', async ({ page }) =
   await page.getByLabel('Set quiet hours').check();
   await check(page, 'alerts', 320, 640);
   await check(page, 'alerts', 1280, 800);
+  await page.getByRole('button', { name: 'Refresh Alerts' }).click();
+  await answerConfirmation(page, 'No', /Discard your unsaved delivery preferences/);
+  await expect(page.getByLabel('Set quiet hours')).toBeChecked();
   await page.getByRole('button', { name: 'Remove target for Fixture Alpha' }).click();
   await expect(page.getByText('Targets (0/50)')).toBeVisible();
 });
@@ -460,6 +463,7 @@ test('light theme, rotation and a 1280 desktop at 200 percent scale keep control
   await expect(response).toBeOK();
   const { id } = await response.json();
   try {
+    await page.goto('/profile');
     await page.getByRole('button', { name: 'Use Light Theme' }).click();
     await page.goto('/brackets/' + id);
     const selector = page.getByRole('combobox', { name: 'View', exact: true });
@@ -561,6 +565,8 @@ test('an admin can preview, edit the second edition and undo a merge on a narrow
     await expect(rename.getByLabel('Game Title')).toHaveValue('Midnight Scramble Deluxe');
     await check(page, 'rename', 320, 568);
     await rename.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Delete Game Midnight Scramble Deluxe' }).click();
+    await answerConfirmation(page, 'No', /Delete Midnight Scramble Deluxe from NerdHub for everyone/);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: /Keep Midnight Scramble \(/ }).click();
     await page.getByRole('button', { name: /Merge Midnight Scramble Deluxe/ }).click();
@@ -598,8 +604,8 @@ test('an admin can preview, edit the second edition and undo a merge on a narrow
     const merge = page.locator('.history-row').filter({ hasText: 'Midnight Scramble Deluxe' });
     await expect(merge).toBeVisible();
     await check(page, 'history', 390, 844);
-    page.once('dialog', alert => alert.accept());
     await merge.getByRole('button', { name: 'Undo Merge' }).click();
+    await answerConfirmation(page, 'Yes', /Restore “Midnight Scramble Deluxe” as a separate title/);
     await expect(merge).toContainText('Undone by');
     const read = async id => (await page.request.get('/api/Games/by-id/' + id)).json();
     expect((await read(added[0])).partyPlay ?? null).toBeNull();

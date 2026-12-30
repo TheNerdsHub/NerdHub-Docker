@@ -1703,6 +1703,73 @@ test.describe('Every registered HTTP endpoint', () => {
     }
   });
 
+  test('speaker groups organize conversations without changing search, credits or Discord', async () => {
+    const speakers = '/api/Quotes/speakers';
+    const groups = speakers + '/groups';
+    const remove = groups + '/{id}';
+    const guildId = '200000000000000095';
+    const ids = [];
+    const capture = async quotedPersons => {
+      const quote = await post('bot', '/api/Quotes', { guildId, quotedPersons, messageId: String(640 + ids.length),
+        quoteText: 'Group fixture ' + ids.length, submitter: 'Group logger', channelName: 'study' }, 201);
+      ids.push(quote.id);
+    };
+    const view = async (params = {}, archived = false) => get('member',
+      '/api/Quotes/' + (archived ? 'archived/' : '') + 'library', { params: { guildId, ...params } });
+    const directory = () => get('admin', speakers);
+    let id;
+    try {
+      await capture(['Dr. Jones', 'Dr. Smith', 'Taylor']);
+      await capture(['Dr. Smith']);
+      const { revision } = await directory();
+      const body = { name: 'Professors', members: ['Dr. Jones', 'Dr. Smith'], revision };
+      for (const [actor, status] of [['member', 403], ['bot', 401], ['anon', 401]]) {
+        await call(actor, 'PUT', groups, status, { body });
+        await call(actor, 'DELETE', remove, status, { path: { id: ids[0] }, params: { revision } });
+      }
+      const created = await (await call('admin', 'PUT', groups, 200, { body })).json();
+      id = created.id;
+      await call('admin', 'PUT', groups, 409, { body });
+      await call('admin', 'DELETE', remove, 409, { path: { id }, params: { revision } });
+      await capture(['Dr. Jones']);
+      expect((await directory()).groups).toContainEqual({ id, name: body.name, members: body.members, count: 3 });
+      const all = await view({ sort: 'quoteCount' });
+      expect(all.items).toHaveLength(3);
+      expect(all.groups.map(g => [g.label, g.indexes.length])).toEqual([['Professors', 3], ['Taylor', 1]]);
+      expect(all.items.find(q => q.id === ids[0]).quotedPersons).toEqual(['Dr. Jones', 'Dr. Smith', 'Taylor']);
+      const params = { guildId, speakerGroups: id };
+      const page = await get('member', '/api/Quotes/page', { params: { ...params, groupBy: 'quotedPersons' } });
+      expect(page).toMatchObject({ total: 3, groupedTotal: 3 });
+      expect(page.items[0].group).toEqual({ label: body.name, total: 3, speakerGroupId: id });
+      expect((await view({ persons: 'Dr. Smith' })).items).toHaveLength(2);
+      expect((await view({ search: 'Dr. Jones' })).items).toHaveLength(2);
+      expect((await view({ ...params, groupBy: 'channel' })).groups.map(g => g.label)).toEqual(['study']);
+      expect((await view({ ...params, groupBy: 'submitter' })).groups.map(g => g.label)).toEqual(['Group logger']);
+      expect((await get('admin', '/api/Quotes/selection/visible', { params })).sort()).toEqual([...ids].sort());
+      const facets = await get('member', '/api/Quotes/filters', { params: { guildId } });
+      expect(facets.speakerGroups).toEqual([{ id, name: body.name }]);
+      expect(facets.persons).toEqual(['Dr. Jones', 'Dr. Smith', 'Taylor']);
+      expect(await get('bot', '/api/Quotes/filters', { params: { guildId } })).not.toHaveProperty('speakerGroups');
+      const botPage = await get('bot', '/api/Quotes/page', { params: { guildId, groupBy: 'quotedPersons' } });
+      expect(botPage.groupedTotal).toBe(5);
+      await call('bot', 'GET', '/api/Quotes/page', 400, { params });
+      await call('admin', 'PUT', groups, 200, { body: { ...body, id, name: 'Faculty', revision: created.revision } });
+      await call('admin', 'PUT', '/api/Quotes/archive', 200, { body: { ids, archived: true } });
+      expect((await view(params)).items).toHaveLength(0);
+      expect(await get('member', '/api/Quotes/filters', { params: { guildId } })).not.toHaveProperty('speakerGroups');
+      const archived = await view(params, true);
+      expect(archived.groups.map(g => g.label)).toEqual(['Faculty']);
+      expect(archived.items).toHaveLength(3);
+      await call('admin', 'DELETE', remove, 204, { path: { id }, params: { revision: (await directory()).revision } });
+      id = undefined;
+      expect((await view(params, true)).items).toHaveLength(0);
+      expect((await view({}, true)).groups.map(g => g.label).sort()).toEqual(facets.persons);
+    } finally {
+      if (id) await call('admin', 'DELETE', remove, 204, { path: { id }, params: { revision: (await directory()).revision } });
+      for (const id of ids) await call('admin', 'DELETE', '/api/Quotes/{id}', 204, { path: { id } });
+    }
+  });
+
   test('quote paging, daily selection, capture deduplication, deletion, and channel configuration', async () => {
     expect(await get('admin', '/api/Games/providers')).toEqual({
       igdb: false, steamLibraries: true, itadPrices: false,

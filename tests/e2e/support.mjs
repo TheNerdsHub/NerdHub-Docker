@@ -41,6 +41,15 @@ export async function restrictNetwork(context, extraOrigins = []) {
     origins.has(new URL(route.request().url()).origin) ? route.continue() : route.abort());
 }
 
+export async function answerConfirmation(page, answer, description) {
+  const dialog = page.getByRole('dialog', { name: 'Are You Sure?', exact: true });
+  await expect(dialog).toHaveAccessibleDescription(description);
+  await expect(dialog.getByRole('button', { name: 'No', exact: true })).toBeFocused();
+  if (answer === 'Escape') await page.keyboard.press('Escape');
+  else await dialog.getByRole('button', { name: answer, exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
 export async function signIn(page, role) {
   await page.goto(`${app}/api/session/login`);
   await expect(page.getByRole('heading', { name: 'Fixture sign-in' })).toBeVisible();

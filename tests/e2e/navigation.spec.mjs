@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { app, restrictNetwork, signIn } from './support.mjs';
+import { app, production, restrictNetwork, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
@@ -8,7 +8,7 @@ for (const [scheme, preference, expected] of [
   ['dark', 'true', true], ['light', 'invalid', true], ['light', '"true"', true],
   ['light', 'blocked', true], ['missing', null, false],
 ]) {
-  test(`first paint and theme control agree for ${scheme} and ${preference}`, async ({ page }) => {
+  test(`visitor theme before and after loading for ${scheme} and ${preference}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme === 'missing' ? 'light' : scheme });
     await page.addInitScript(({ preference, scheme }) => {
       if (scheme === 'missing') window.matchMedia = undefined;
@@ -24,15 +24,20 @@ for (const [scheme, preference, expected] of [
       expect(await page.locator('html').evaluate(root => root.classList.contains('light'))).toBe(expected);
       await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', expected ? '#f8f6f1' : '#0c1120');
     } finally { resume(); }
-    await expect(page.getByRole('button', { name: expected ? 'Use Dark Theme' : 'Use Light Theme' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Use (Dark|Light) Theme/ })).toHaveCount(0);
+    expect(await page.locator('html').evaluate(root => root.classList.contains('light'))).toBe(expected);
   });
 }
 
-test('system theme changes stop after an explicit choice', async ({ page }) => {
+test('without OIDC the navbar switch and Use System button control the theme', async ({ page }) => {
+  await page.route('**/api/session', async route => {
+    const response = await route.fetch({ url: production + '/api/session' });
+    await route.fulfill({ response });
+  });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeVisible();
+  await expect(page.locator('#site-nav').getByRole('button', { name: 'Use Light Theme' })).toBeVisible();
   await page.emulateMedia({ colorScheme: 'light' });
   await expect(page.locator('html')).toHaveClass(/light/);
   expect(await page.evaluate(() => localStorage.getItem('nerdhub-light'))).toBeNull();
@@ -49,6 +54,62 @@ test('system theme changes stop after an explicit choice', async ({ page }) => {
   await expect(page.locator('html')).not.toHaveClass(/light/);
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0c1120');
   await expect(page.getByRole('button', { name: 'Use System' })).toHaveCount(0);
+});
+
+test('profile theme controls follow the device or an explicit choice and optionally appear in navigation', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await signIn(page, 'member');
+  const nav = page.locator('#site-nav');
+  const navbarSwitch = nav.getByRole('button', { name: /Use (Dark|Light) Theme/ });
+  const profileSwitch = page.locator('main').getByRole('button', { name: /Use (Dark|Light) Theme/ });
+  const system = page.getByRole('checkbox', { name: 'Use System' });
+  const show = page.getByRole('checkbox', { name: 'Show Theme Switch in Navigation' });
+  await expect(navbarSwitch).toHaveCount(0);
+  await page.goto('/profile');
+  await expect(page.getByRole('heading', { name: 'User Preferences' })).toBeVisible();
+  await expect(system).toBeChecked();
+  await expect(show).toBeEnabled();
+  await expect(show).not.toBeChecked();
+  await expect(profileSwitch).toHaveAccessibleName('Use Light Theme');
+  await page.getByRole('region', { name: 'User Preferences' }).screenshot({ path: '/artifacts/user-preferences.png' });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(profileSwitch).toHaveAccessibleName('Use Dark Theme');
+  await system.press('Space');
+  await expect(system).not.toBeChecked();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveClass(/light/);
+  await show.check();
+  await expect(navbarSwitch).toHaveAccessibleName('Use Dark Theme');
+  await page.reload();
+  await expect(show).toBeChecked();
+  await expect(system).not.toBeChecked();
+  await expect(navbarSwitch).toHaveAccessibleName('Use Dark Theme');
+  await expect(page.getByRole('button', { name: 'Use System' })).toHaveCount(0);
+  await navbarSwitch.press('Space');
+  await expect(profileSwitch).toHaveAccessibleName('Use Light Theme');
+  await system.check();
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(navbarSwitch).toHaveAccessibleName('Use Dark Theme');
+  expect(await page.evaluate(() => localStorage.getItem('nerdhub-light'))).toBeNull();
+  await profileSwitch.click();
+  await expect(system).not.toBeChecked();
+  await expect(navbarSwitch).toHaveAccessibleName('Use Light Theme');
+  await nav.getByRole('link', { name: 'Quotes' }).click();
+  await expect(page).toHaveURL(/\/quotes$/);
+  await expect(navbarSwitch).toBeVisible();
+  await page.goBack();
+  await expect(show).toBeChecked();
+  await show.uncheck();
+  await expect(navbarSwitch).toHaveCount(0);
+  await show.check();
+  await page.getByRole('button', { name: 'Sign Out' }).click();
+  await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeVisible();
+  await expect(navbarSwitch).toHaveCount(0);
+  await signIn(page, 'admin');
+  await page.goto('/profile');
+  await expect(show).toBeEnabled();
+  await expect(show).not.toBeChecked();
+  await expect(navbarSwitch).toHaveCount(0);
 });
 
 for (const path of ['/game-night', '/admin?section=games', '/brackets', '/games?q=Alpha#results', '/games/200#achievements', '/quotes?q=Seed+quote']) {
