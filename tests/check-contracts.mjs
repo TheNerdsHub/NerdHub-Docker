@@ -23,6 +23,7 @@ const code = [
     ['modded', discord, 'party', 'SharedResponse'],
     ['watch', frontend, 'wishlist', 'PriceWatch'],
     ['deals', frontend, 'wishlist', 'DealPage'],
+    ['quotes', frontend, 'quote-service', 'QuoteLibrary'],
   ].map(([key, root, module, type]) => {
     const path = JSON.stringify(root + '/src/lib/' + module + '.ts');
     const actual = JSON.stringify(key === 'lookup' ? source.lookup.game : source[key]);

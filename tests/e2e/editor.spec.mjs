@@ -202,8 +202,10 @@ test('editing a merged sibling requires its current root, and undo keeps both ed
       const hero = page.locator('.detail-hero');
       await expect(hero.locator('.availability')).toContainText('PlayStation');
       await expect(hero.locator('.availability')).not.toContainText('Xbox');
-      await hero.getByRole('link', { name: 'Compare platforms and stores by edition' }).click();
+      await expect(hero).not.toContainText('Showing the main edition');
+      await expect(hero).not.toContainText('Owners are combined');
       const editions = page.getByRole('region', { name: 'Merged Entries' });
+      await editions.scrollIntoViewIfNeeded();
       await expect(editions).toBeInViewport();
       await expect(editions.locator('[aria-current="page"]')).toContainText('From PlayStation');
       const sibling = editions.getByRole('link', { name: change.name });
@@ -212,6 +214,7 @@ test('editing a merged sibling requires its current root, and undo keeps both ed
       await sibling.press('Enter');
       await expect(page).toHaveURL(new RegExp('/games/' + left.id + '$'));
       await expect(hero.locator('.availability')).toContainText('Xbox');
+      await expect(hero).not.toContainText('Showing ' + change.name);
       await expect(editions.locator('[aria-current="page"]')).toContainText(change.name);
       await expect(page.locator('#storefronts').getByRole('link', { name: 'Xbox' })).toBeVisible();
       await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
@@ -230,6 +233,7 @@ test('editing a merged sibling requires its current root, and undo keeps both ed
       await expect(title).toHaveValue(right.name);
       await selection.selectOption(left.id);
       await expect(title).toHaveValue(change.name);
+      await form.getByText('Related Settings', { exact: true }).click();
       await form.getByRole('button', { name: 'Edit Party Play' }).click();
       await expect(page.getByLabel('Edition to Review')).toHaveValue(left.id);
     } finally {
@@ -244,6 +248,44 @@ test('editing a merged sibling requires its current root, and undo keeps both ed
   } finally {
     await remove(endpoint(left.id));
     await remove(endpoint(right.id));
+  }
+});
+
+test('keyboard editing protects a draft on toggle and returns focus after cancel or save', async ({ page }) => {
+  const { create, remove } = await editor(page);
+  const { id } = await create({ Name: 'Keyboard Edition', Platform: 'Amiga' });
+  try {
+    await page.goto('/games/' + id);
+    const edit = page.getByRole('button', { name: 'Edit Game', exact: true });
+    const form = page.getByRole('region', { name: 'Edit Game Details' });
+    const title = form.getByLabel('Game Title', { exact: true });
+    await edit.press('Enter');
+    await expect(form.locator('details[open] > summary')).toHaveText(['Basic Information']);
+    await title.fill('Unsaved title');
+    page.once('dialog', dialog => dialog.dismiss());
+    await edit.press('Space');
+    await expect(title).toHaveValue('Unsaved title');
+    page.once('dialog', dialog => dialog.accept());
+    await edit.press('Space');
+    await expect(form).toHaveCount(0);
+    await expect(edit).toBeFocused();
+
+    await edit.press('Enter');
+    await expect(title).toHaveValue('Keyboard Edition');
+    await title.fill('Cancelled title');
+    await form.getByRole('button', { name: 'Cancel', exact: true }).press('Enter');
+    await expect(form).toHaveCount(0);
+    await expect(edit).toBeFocused();
+
+    await edit.press('Enter');
+    await expect(title).toHaveValue('Keyboard Edition');
+    await title.fill('Saved by keyboard');
+    await title.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Saved by keyboard' })).toBeVisible();
+    await expect(form).toHaveCount(0);
+    await expect(edit).toBeFocused();
+  } finally {
+    await remove(endpoint(id));
   }
 });
 
@@ -294,7 +336,9 @@ test('phone editor previews uploads and updates cards, both tabs and Discord wit
     await expect(collapse).toBeFocused();
     await expect(form.locator('details[open]')).toHaveCount(0);
     await expect(form.getByLabel('Game Title', { exact: true })).toBeHidden();
-    await expect(form.getByRole('button', { name: 'Save Changes' })).toBeVisible();
+    const actions = form.locator(':scope > footer:last-child');
+    await expect(actions.getByRole('button', { name: 'Save Changes' })).toBeVisible();
+    await expect(actions.getByRole('button', { name: 'Cancel' })).toBeVisible();
     await form.screenshot({ path: '/artifacts/edit-game-sections.png', animations: 'disabled' });
     await form.getByText('Additional Owners', { exact: true }).press('Enter');
     await expect(form.locator('details[open]')).toHaveCount(1);

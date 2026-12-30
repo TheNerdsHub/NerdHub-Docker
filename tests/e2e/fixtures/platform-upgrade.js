@@ -131,9 +131,10 @@ async function verify() {
     // Simulate an installation saved before hardware families, mobile host mappings
     // and the collection marker. Keep both the active revision and its undo data.
     const registry = catalog.platforms.findOne({ _id: 'registry' });
-    const legacy = entries => entries.filter(entry => !['ios', 'android'].includes(entry._id)).map(entry => {
+    const legacy = entries => entries.filter(entry => !['ios', 'android', 'riot'].includes(entry._id)).map(entry => {
       delete entry.availabilityGroup;
       delete entry.icon;
+      if (entry._id === 'ubisoft') entry.showOnProfile = false;
       if (['googleplay', 'appstore'].includes(entry._id)) {
         entry.domains = [];
         entry.rules = [];
@@ -141,7 +142,7 @@ async function verify() {
       return entry;
     });
     const result = catalog.platforms.updateOne({ _id: 'registry', revision: 2, collected: true },
-      { $unset: { collected: '', availabilityConfigured: '' },
+      { $unset: { collected: '', availabilityConfigured: '', profileFieldsConfigured: '' },
         $set: { entries: legacy(registry.entries), previous: legacy(registry.previous) } });
     assert.strictEqual(result.modifiedCount, 1);
     return;
@@ -157,6 +158,12 @@ async function verify() {
     const saved = catalog.platforms.findOne({ _id: 'registry' });
     assert.strictEqual(saved.collected, true);
     assert.strictEqual(saved.availabilityConfigured, true);
+    assert.strictEqual(saved.profileFieldsConfigured, true);
+    for (const entries of [saved.entries, saved.previous].filter(Boolean)) {
+      for (const id of ['ubisoft', 'riot']) {
+        assert.strictEqual(entries.filter(entry => entry._id === id && entry.showOnProfile).length, 1);
+      }
+    }
     const http = await api();
     const started = Date.now();
     const before = await http.admin();

@@ -246,9 +246,8 @@ test('mobile quote search clears the pending query, keeps Close visible and rest
   await page.goto('/quotes');
   await expect(page.getByRole('searchbox')).toHaveValue('');
   await page.goto('/quotes?page=9999');
-  await page.getByRole('button', { name: 'Last Page' }).click();
-  const permalink = page.getByRole('link', { name: 'Permalink' }).first();
-  await expect(permalink).toBeVisible();
+  const permalink = page.getByRole('link', { name: 'Permalink' }).last();
+  await expect(permalink).toBeInViewport();
   const path = await permalink.getAttribute('href');
   await page.goto(path);
   await expect(page.locator('.library-heading')).toContainText(/1\/\d+ Quotes/);

@@ -58,12 +58,16 @@ test('game commands use the real API and report lookup and ownership results', a
   expect(embed(shared).description).toContain('Fixture Alpha');
 });
 
-test('monitoring, quote capture, daily/random quotes, ping, and readiness commands', async () => {
+test('quote help, monitoring, capture, daily/random quotes, ping, and readiness commands', async () => {
   const channel = {
     id: '200000000000000071', name: 'bot-fixture', type: 0,
     isTextBased: () => true, isDMBased: () => false,
   };
   const guild = { id: '200000000000000072', channels: { cache: new Map([[channel.id, channel]]) } };
+  const help = await runCommand('quotes/howToQuote', {}, { guild, memberPermissions: { has: () => false } });
+  expect(help).toHaveLength(1);
+  expect(help[0].flags).toBe(64);
+  expect(embed(help).description).toContain('> Quotee 2: "Notice how it spans multiple lines"');
   expect(embed(await runCommand('quotes/quoteStatus', {}, { guild })).description).toContain('No Configuration');
   expect(embed(await runCommand('quotes/setQuoteChannel', { channel }, { guild })).title).toContain('Quote Channel Set');
   expect(embed(await runCommand('quotes/quoteStatus', {}, { guild })).description).toContain('Single Channel');

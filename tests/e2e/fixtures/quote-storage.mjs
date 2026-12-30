@@ -50,6 +50,30 @@ try {
   const selection = '/api/Quotes/selection';
   const ids = await (await page.request.get(selection + '/visible?guildId=200000000000000593')).json();
   expect(ids).toHaveLength(3302);
+  // Exercise a production-sized library against MongoDB, including shared
+  // conversations. A collapsed group must not need another request to open.
+  const library = '/api/Quotes/library';
+  const responseFor = () => page.waitForResponse(response => new URL(response.url()).pathname === library);
+  const loaded = responseFor();
+  await page.goto('/quotes?channels=bulk-check');
+  const response = await loaded;
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-encoding']).toMatch(/^(br|gzip)$/);
+  const result = await response.json();
+  expect(result.items).toHaveLength(ids.length);
+  expect(result.groups.map(group => group.indexes.length)).toEqual([ids.length, ids.length]);
+  await expect(page.locator('.quote-grid article')).toHaveCount(2 * ids.length);
+  const times = await page.evaluate(path => performance.getEntriesByType('resource')
+    .filter(entry => new URL(entry.name).pathname === path)
+    .map(({ encodedBodySize, decodedBodySize, duration }) => ({ encodedBodySize, decodedBodySize, duration })), library);
+  expect(times).toHaveLength(1);
+  console.log('Quote library for 3,302 two-speaker conversations', times[0]);
+  await page.getByRole('button', { name: 'Collapse All' }).click();
+  const unchanged = responseFor();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  expect((await unchanged).status()).toBe(304);
+  await expect(page.locator('.quote-grid article')).toHaveCount(0);
+
   const bulk = async (suffix, data, method = 'POST') => {
     const response = await page.request.fetch(selection + '/speakers' + suffix, { headers, method, data });
     await expect(response).toBeOK();
@@ -64,6 +88,13 @@ try {
   expect(last.items).toHaveLength(1);
   expect(last.items[0].after.quotedPersons).toEqual(['Bailey', 'Charlie']);
   expect(await bulk('', { token: planned.token }, 'PATCH')).toEqual({ changed: 3301, conflicts: 0 });
+  const refreshed = responseFor();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  expect((await refreshed).status()).toBe(200);
+  const updated = page.getByRole('button', { name: 'Bailey', exact: true });
+  await expect(updated).toHaveAttribute('aria-expanded', 'false');
+  await updated.click();
+  await expect(page.locator('.quote-grid article')).toHaveCount(3301);
   await context.close();
 } finally {
   await browser.close();

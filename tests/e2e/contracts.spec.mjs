@@ -1,8 +1,8 @@
 import { writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { botToken, client, firstSteamId, secondSteamId } from './support.mjs';
+import { botToken, client, firstSteamId, secondSteamId, restrictNetwork, signIn } from './support.mjs';
 
-test('OpenAPI describes browser and Discord responses and the same title resolves in both', async () => {
+test('OpenAPI describes browser and Discord responses and the same title resolves in both', async ({ page }) => {
   const api = await client(undefined, botToken);
   const get = async url => {
     const response = await api.get(url);
@@ -11,7 +11,7 @@ test('OpenAPI describes browser and Discord responses and the same title resolve
   };
   try {
     const { components: { schemas } } = await get('/openapi/v1.json');
-    for (const shape of ['GameDetailResponse', 'CatalogCard', 'GameOffer', 'PartyCandidate', 'SharedGameResponse']) {
+    for (const shape of ['GameDetailResponse', 'CatalogCard', 'GameOffer', 'PartyCandidate', 'SharedGameResponse', 'QuoteLibrary']) {
       expect(schemas[shape], shape).toBeDefined();
     }
     const detail = await get('/api/Games/200');
@@ -31,6 +31,13 @@ test('OpenAPI describes browser and Discord responses and the same title resolve
     expect(shared.games.some(item => item.id === detail.id)).toBe(true);
     expect(detail).not.toHaveProperty('manualCover');
     expect(detail).not.toHaveProperty('manualFields');
-    await writeFile('/artifacts/contracts.json', JSON.stringify({ detail, card, offline, manual, lookup, shared }));
+    await restrictNetwork(page.context());
+    await signIn(page, 'member');
+    const library = await page.request.get('/api/Quotes/library?guildId=legacy');
+    await expect(library).toBeOK();
+    const quotes = await library.json();
+    expect(quotes.items).toHaveLength(1);
+    expect(quotes.items[0].guildId).toBeNull();
+    await writeFile('/artifacts/contracts.json', JSON.stringify({ detail, card, offline, manual, lookup, shared, quotes }));
   } finally { await api.dispose(); }
 });

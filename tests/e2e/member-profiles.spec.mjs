@@ -26,14 +26,21 @@ test('members can preview, find, and withdraw a shared handle', async ({ browser
     await page.getByLabel('Display Name').fill('Shared fixture');
     await steam.getByLabel('Username').fill('Shared handle');
     await steam.getByLabel('Profile URL').fill('https://example.org/share');
+    const riot = page.getByRole('group', { name: 'Riot', exact: true });
+    await riot.getByLabel('Username').fill('Player One#NA1');
+    await page.getByRole('group', { name: 'Ubisoft Connect' }).getByLabel('Username').fill('PrivateUbi');
     await page.getByRole('group', { name: 'Discord' }).getByLabel('Username').fill('Secret handle');
     const share = steam.getByRole('checkbox', { name: 'Share with signed-in members' });
     await expect(share).not.toBeChecked();
     await expect(preview).toContainText('stay out of member search');
     await share.check();
+    await riot.getByRole('checkbox').check();
     await expect(preview).toContainText('Shared fixture');
     await expect(preview).toContainText('Shared handle');
-    await expect(preview).not.toContainText('Secret handle');
+    await expect(preview).toContainText('Player One#NA1');
+    await expect(preview.locator('svg[data-icon="riot"]')).toBeVisible();
+    await expect(preview).not.toContainText(/Secret handle|PrivateUbi/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThan(2);
     await save.click();
     await expect(edit).toBeVisible();
 
@@ -46,7 +53,9 @@ test('members can preview, find, and withdraw a shared handle', async ({ browser
     await expect(directory.getByText('Shared handle')).toBeVisible();
     await expect(directory.getByRole('button', { name: 'Copy Steam Handle' })).toBeVisible();
     await expect(directory.getByRole('link', { name: 'Open Steam Profile' })).toHaveAttribute('href', 'https://example.org/share');
-    await expect(directory).not.toContainText(/Secret handle|member@example.test|fixture-member/);
+    await expect(directory.getByText('Player One#NA1')).toBeVisible();
+    await expect(directory.locator('svg[data-icon="riot"]')).toBeVisible();
+    await expect(directory).not.toContainText(/Secret handle|PrivateUbi|member@example.test|fixture-member/);
     expect(await directory.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThan(2);
 
     await edit.click();

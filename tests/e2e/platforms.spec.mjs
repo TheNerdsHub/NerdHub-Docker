@@ -3,7 +3,7 @@ import { firstSteamId, restrictNetwork, signIn } from './support.mjs';
 
 test.beforeEach(async ({ context }) => restrictNetwork(context));
 
-test('platform registry profile fields preserve friend codes, optional links and clearing after reload', async ({ page }) => {
+test('platform profiles show service icons, relevant URL inputs and editable saved links', async ({ page }) => {
   const headers = { 'X-CSRF-TOKEN': await signIn(page, 'member') };
   const profile = async () => (await page.request.get('/api/profile')).json();
   const original = await profile();
@@ -12,6 +12,10 @@ test('platform registry profile fields preserve friend codes, optional links and
     ['Epic Games', 'epic', 'Player.01', 'Epic display name'],
     ['Meta', 'meta', 'First_Zero', 'Meta Horizon username'],
     ['Battle.net', 'battlenet', 'Player#0001', 'BattleTag including the # suffix'],
+    ['Riot', 'riot', 'Player One#NA1', 'Riot ID (Name#Tag)'],
+    ['Ubisoft Connect', 'ubisoft', 'Ubi.Player'],
+    ['PlayStation', 'playstation', 'Player_02'],
+    ['Plex', 'plex', 'PlexPlayer'],
   ];
   const edit = page.getByRole('button', { name: 'Edit Profile' });
   const group = name => page.getByRole('group', { name, exact: true });
@@ -29,21 +33,36 @@ test('platform registry profile fields preserve friend codes, optional links and
   await page.goto('/profile');
   try {
     await edit.click();
-    for (const [name, , username, hint] of handles) {
+    for (const name of ['Steam', 'GOG', 'Xbox', 'Discord']) {
+      await expect(group(name).getByLabel('Profile URL')).toBeVisible();
+      await expect(group(name).locator('legend svg[data-icon="' + name.toLowerCase() + '"]')).toBeVisible();
+    }
+    for (const [name, id, username, hint] of handles) {
       const field = group(name).getByLabel('Username');
-      await expect(field).toHaveAttribute('placeholder', hint);
+      if (hint) await expect(field).toHaveAttribute('placeholder', hint);
+      await expect(group(name).locator('legend svg[data-icon="' + id + '"]')).toBeVisible();
       await field.fill(username);
-      await group(name).getByLabel('Profile URL').clear();
+      await expect(group(name).getByLabel('Profile URL')).toHaveCount(0);
       await expect(group(name).getByRole('checkbox')).not.toBeChecked();
     }
     await save();
-    for (const [name, , username] of handles) {
+    for (const [name, id, username] of handles) {
+      await expect(page.getByRole('heading', { name, exact: true }).locator('svg[data-icon="' + id + '"]')).toBeVisible();
       await copy(name).click();
       expect(await page.evaluate(() => window.testClipboard)).toBe(username);
       await expect(link(name)).toHaveCount(0);
     }
+
+    // Simulate URLs already saved before the editor switched to username-only fields.
+    const saved = await profile();
+    for (const [, id] of handles) saved.platforms[id].url = 'https://example.org/old/' + id;
+    const legacy = await page.request.put('/api/profile', { headers,
+      data: { revision: saved.revision, displayName: saved.displayName, platforms: saved.platforms } });
+    expect(legacy.ok()).toBe(true);
+    await page.reload();
     await edit.click();
     for (const [name, id, username] of handles) {
+      await expect(group(name).getByLabel('Profile URL')).toHaveValue('https://example.org/old/' + id);
       await group(name).getByLabel('Username').fill(id === 'meta' ? '' : username + '2');
       await group(name).getByLabel('Profile URL').fill('https://example.org/' + id);
     }
@@ -65,6 +84,8 @@ test('platform registry profile fields preserve friend codes, optional links and
       await expect(link(name)).toHaveCount(0);
       expect(cleared.platforms[id]).toBeUndefined();
     }
+    await edit.click();
+    for (const [name] of handles) await expect(group(name).getByLabel('Profile URL')).toHaveCount(0);
   } finally {
     const restored = await page.request.put('/api/profile', { headers,
       data: { revision: (await profile()).revision, displayName: original.displayName, platforms: original.platforms } });

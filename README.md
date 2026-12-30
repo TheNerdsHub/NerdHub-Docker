@@ -204,7 +204,7 @@ Before reverting to a version without sharing, follow the recovery guide, pause 
 
 ### Quote archive and optional settings maintenance
 
-The main library shows active quotes across the installation, including older quotes without a server ID. Discord commands search only active quotes in the invoking server. Archived quotes stay out of search, random results and Quote of the Day. The separate **Archived Quotes** view and speaker merges follow the admin policy. Without OIDC, every browser has admin access.
+The main library shows active quotes across the installation, including older quotes without a server ID. Discord commands search only active quotes in the invoking server. Archived quotes stay out of search, random results and Quote of the Day. Signed-in members can read **Archived Quotes**. The button asks for confirmation before opening the archive. Only admins can edit, archive, restore or merge speakers. Without OIDC, every browser has admin access. Keep the API’s `no-store` responses out of shared caches.
 
 Back up the complete `NH-Quotes` database. Visibility is stored on each quote, while reversible speaker merges are stored in `speaker-aliases`. Existing records require no migration. Use an app version that understands archive visibility when restoring a backup with archived quotes.
 

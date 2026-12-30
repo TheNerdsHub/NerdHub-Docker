@@ -156,7 +156,8 @@ test('without OIDC the admin console, quote archive and bracket deletion work wi
   await expect(page.getByTitle('Delete Quote').first()).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTitle('Delete Quote')).toHaveCount(0);
-  await page.getByRole('link', { name: 'Archived Quotes' }).click();
+  await page.getByRole('button', { name: 'Archived Quotes' }).click();
+  await page.getByRole('dialog', { name: 'Are You Sure?' }).getByRole('button', { name: 'Yes' }).click();
   await expect(page.getByText(/Sign-in is off.*Everyone with access/)).toBeVisible();
   await page.getByRole('button', { name: 'Games Menu' }).click();
   await page.getByRole('link', { name: 'Brackets', exact: true }).click();

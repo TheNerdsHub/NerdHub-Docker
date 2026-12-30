@@ -351,14 +351,14 @@ test('quote controls and long facet labels stay inside the sidebar', async ({ pa
   await expect(option).toHaveAttribute('aria-checked', 'true');
 });
 
-test('quote date, person, and channel filters combine with paging and table sorting', async ({ page }) => {
+test('quote date, person, and channel filters combine with the full table and sorting', async ({ page }) => {
   await signIn(page, 'member');
   await page.goto('/quotes');
   const initialCount = await page.getByText(/^(\d+)\/\1 Quotes$/).innerText();
   await page.getByRole('tab', { name: 'Table' }).click();
-  await page.getByRole('button', { name: 'Next' }).click();
-  await expect(page).toHaveURL(url => url.searchParams.get('page') === '2' && url.searchParams.get('view') === 'table');
-  await expect(page.getByText('Page 2 of 2')).toBeVisible();
+  await expect(page).toHaveURL(url => !url.searchParams.has('page') && url.searchParams.get('view') === 'table');
+  await expect.poll(() => page.locator('tbody tr').count()).toBeGreaterThan(48);
+  await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(0);
   await page.getByRole('button', { name: 'All Quotees' }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Alice' }).click();
   await page.keyboard.press('Escape');
@@ -370,7 +370,7 @@ test('quote date, person, and channel filters combine with paging and table sort
 
   const dates = page.waitForRequest(request => {
     const url = new URL(request.url());
-    return url.pathname === '/api/Quotes/page'
+    return url.pathname === '/api/Quotes/library'
       && url.searchParams.get('persons') === 'Alice'
       && url.searchParams.get('channels') === 'lounge'
       && url.searchParams.get('from') === '2024-04-03T00:00:00.000Z'
@@ -386,7 +386,7 @@ test('quote date, person, and channel filters combine with paging and table sort
   await expect(page.getByRole('row').filter({ hasText: 'Seed quote 01' })).toHaveCount(0);
   const sort = page.waitForRequest(request => {
     const url = new URL(request.url());
-    return url.pathname === '/api/Quotes/page' && url.searchParams.get('sort') === 'submitter';
+    return url.pathname === '/api/Quotes/library' && url.searchParams.get('sort') === 'submitter';
   });
   // The toolbar has both a grouping and a sorting control named Submitter.
   await page.getByRole('button', { name: 'Submitter', exact: true }).last().click();
@@ -467,7 +467,7 @@ test('admin mapping, library selection and input validation work through the job
   await expect(page.getByText('Completed', { exact: true })).toBeVisible();
 });
 
-test('admin sees expired jobs, submits a scoped refresh, and sees a bulk refresh rejection', async ({ page }) => {
+test('admins see expired jobs and refresh errors in maintenance, with no refresh control on game details', async ({ page }) => {
   await signIn(page, 'admin');
   await page.evaluate(() => localStorage.setItem('nerdhub-update-Manifests', JSON.stringify('expired-operation')));
   await page.goto('/admin?section=maintenance');
@@ -481,26 +481,10 @@ test('admin sees expired jobs, submits a scoped refresh, and sees a bulk refresh
   await manifests.click();
   await expect(page.getByText('Fixture queue unavailable')).toBeVisible();
   await page.unroute('**/api/update-jobs');
-  let gameReads = 0;
-  await page.route('**/api/Games/200', async route => {
-    gameReads++;
-    await route.continue();
-  });
   await page.goto('/games/200');
-  const scoped = page.waitForResponse(response =>
-    response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/update-jobs');
-  await page.getByRole('button', { name: 'Start Metadata for App 200' }).click();
-  const receipt = await scoped;
-  expect(receipt.status()).toBe(202);
-  expect(receipt.request().postDataJSON()).toMatchObject({ kind: 'metadata', appIds: [200] });
-  await expect(page.getByText('Completed', { exact: true })).toBeVisible({ timeout: 30_000 });
-  await expect.poll(() => gameReads).toBe(2);
-  await page.waitForLoadState('networkidle');
-  expect(gameReads).toBe(2);
-  await page.reload();
-  await expect(page.getByText('Completed', { exact: true })).toBeVisible();
-  await page.waitForLoadState('networkidle');
-  expect(gameReads).toBe(3);
+  await expect(page.getByRole('button', { name: 'Edit Game', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Refresh Game Data' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Start Metadata for App/ })).toHaveCount(0);
 });
 
 test('admins can select only explicit Steam lookup failures for bulk blacklisting', async ({ page }) => {
@@ -604,6 +588,7 @@ test('game editor links accounts to stores, keeps notes optional and scopes Stea
     await page.goto('/games/202');
     await expect(notes).toHaveCount(0);
     await edit.click();
+    await editor.getByText('Additional Owners', { exact: true }).click();
     await editor.getByLabel('Game Notes').fill('Use the community patch.');
     await add(1, firstSteamId, 'Steam');
     await add(2, secondSteamId, 'Epic Games Store');
@@ -625,6 +610,7 @@ test('game editor links accounts to stores, keeps notes optional and scopes Stea
     await expect(progress.getByRole('button', { name: /First fixture player.*0\/1 unlocked/ })).toBeVisible();
     await expect(unavailable).toHaveCount(0);
     await edit.click();
+    await editor.getByText('Additional Owners', { exact: true }).click();
     await expect(editor.getByLabel('Ownership Platform 2')).toHaveValue('Epic Games Store');
     await add(3, secondSteamId, 'Steam');
     await editor.getByLabel('Game Notes').fill('   ');
@@ -636,6 +622,7 @@ test('game editor links accounts to stores, keeps notes optional and scopes Stea
     await unavailable.click();
     await expect(progress.locator('.unavailable-players')).toContainText('Second fixture player');
     await edit.click();
+    await editor.getByText('Additional Owners', { exact: true }).click();
     await editor.getByRole('button', { name: 'Remove Owner 3' }).click();
     await editor.getByRole('button', { name: 'Remove Owner 2' }).click();
     await save.click();
@@ -667,6 +654,7 @@ test('adding a second store to a Steam owner keeps the original copy and total p
     await page.goto('/games/200');
     await page.getByRole('button', { name: 'Edit Game', exact: true }).click();
     const editor = page.getByRole('region', { name: 'Edit Game Details' });
+    await editor.getByText('Additional Owners', { exact: true }).click();
     await editor.getByRole('button', { name: 'Add Owner' }).click();
     await editor.getByRole('combobox', { name: 'Owner 1', exact: true }).selectOption(firstSteamId);
     await expect(editor.getByText(/Currently linked on Steam/)).toContainText(firstSteamId);
